@@ -546,24 +546,9 @@
   NSUInteger numColors = colors.count;
 
   if (_options & kGIGraphOption_CompactLayout) {
-    // Reference names survive ordinary commits, unlike tip SHA or line creation order.
-    for (GIBranch* branch in _branches) {
-      NSUInteger index = [GICompactBranchColors paletteIndexFor:branch paletteSize:numColors];
-      branch.mainLine.color = colors[index];
-    }
-    // Temporary integrations can originate on a different trunk from the
-    // branch that eventually merges them. Follow first parents to determine
-    // their color, memoizing paths independently of drawing-line ownership.
-    NSDictionary<NSNumber*, GIBranch*>* colorOwners = [GICompactBranchColors colorOwnersWithNodes:_nodes owningBranches:_compactCommitBranches];
-    for (GINode* node in _nodes) {
-      node.color = colorOwners[@(node.commit.autoIncrementID)].mainLine.color;
-    }
-    for (GILine* line in _lines) {
-      if (!line.branchMainLine) {
-        GIBranch* owner = [GICompactBranchColors connectorOwnerFor:line colorOwners:colorOwners];
-        line.color = owner.mainLine.color;
-      }
-    }
+    [GICompactBranchColors applyWithNodes:_nodes lines:_lines branches:_branches owningBranches:_compactCommitBranches palette:colors
+                            setNodeColor:^(GINode* node, NSColor* color) { node.color = color; }
+                            setLineColor:^(GILine* line, NSColor* color) { line.color = color; }];
     return;
   }
 

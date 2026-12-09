@@ -203,6 +203,64 @@ struct GraphLayoutTests {
         #expect(GICompactBranchTitles.size(for: [branch]) == .zero)
     }
 
+    @Test("Swift compact color application preserves every node and line", arguments: [
+        "a0 - a1 - a2<main>",
+        "r0 - a1(r0) - a2 - a3<main>\nf0(r0) - f1\nm1(a3,f1)<topic>",
+        "r0 - a1(r0)<old> - a2 - a3<main>\nf0(r0)[origin/topic]"
+    ])
+    func swiftCompactColorApplicationParity(notation: String) throws {
+        try withGraph(notation, virtual: true) { graph, _ in
+            let nodes = try #require(graph.nodes as? [GINode])
+            let lines = try #require(graph.lines as? [GILine])
+            let branches = try #require(graph.branches as? [GIBranch])
+            let owners = try #require(graph.value(forKey: "compactCommitBranches") as? [NSNumber: GIBranch])
+            var nodeColors: [GINode: NSColor?] = [:]
+            var lineColors: [GILine: NSColor?] = [:]
+            let setNodeColor: (GINode, NSColor?) -> Void = { nodeColors.updateValue($1, forKey: $0) }
+            let setLineColor: (GILine, NSColor?) -> Void = { lineColors.updateValue($1, forKey: $0) }
+            GICompactBranchColors.apply(nodes: nodes, lines: lines, branches: branches, owningBranches: owners,
+                                        palette: NSColor.gitUpGraphAlternatingBranchColors,
+                                        setNodeColor: setNodeColor, setLineColor: setLineColor)
+            #expect(nodeColors.count == nodes.count)
+            #expect(lineColors.count == lines.count)
+            for node in nodes {
+                let actual = try #require(nodeColors[node])
+                #expect(actual == (node.value(forKey: "color") as? NSColor))
+            }
+            for line in lines {
+                let actual = try #require(lineColors[line])
+                #expect(actual == (line.value(forKey: "color") as? NSColor))
+            }
+        }
+    }
+
+    @Test("Swift compact view metrics reserve graph and title extents")
+    func swiftCompactViewMetricsExtents() {
+        let empty = GICompactViewMetrics(nodes: [], graphSize: .zero, titleSize: .zero)
+        #expect(abs(empty.horizontalInset - 24) < 0.000001)
+        #expect(empty.minimumSize == CGSize(width: 454, height: 42))
+        let titles = GICompactViewMetrics(nodes: [], graphSize: CGSize(width: 2, height: 5), titleSize: CGSize(width: 1000, height: 200))
+        #expect(titles.minimumSize == CGSize(width: 1036, height: 392))
+        let graph = GICompactViewMetrics(nodes: [], graphSize: CGSize(width: 20, height: 5), titleSize: CGSize(width: 10, height: 20))
+        #expect(graph.minimumSize == CGSize(width: 1054, height: 212))
+    }
+
+    @Test("Swift compact view size is invariant under horizontal grid translation")
+    func swiftCompactViewMetricsTranslation() throws {
+        try withGraph("r0 - a1(r0) - a2<main>\nf0(r0)<topic>") { graph, _ in
+            let nodes = try #require(graph.nodes as? [GINode])
+            let branches = try #require(graph.branches as? [GIBranch])
+            let titleSize = GICompactBranchTitles.size(for: branches)
+            let original = GICompactViewMetrics(nodes: nodes, graphSize: graph.size, titleSize: titleSize)
+            for node in nodes { node.setValue(node.x - 20, forKey: "x") }
+            let translated = GICompactViewMetrics(nodes: nodes, graphSize: CGSize(width: graph.size.width - 20, height: graph.size.height),
+                                                 titleSize: CGSize(width: titleSize.width - 600, height: titleSize.height))
+            #expect(abs(translated.horizontalInset - original.horizontalInset - 600) < 0.000001)
+            #expect(abs(translated.minimumSize.width - original.minimumSize.width) < 0.000001)
+            #expect(abs(translated.minimumSize.height - original.minimumSize.height) < 0.000001)
+        }
+    }
+
     private func sideGroups(for graph: GIGraph) throws -> GICompactSideGroups {
         let branches = try #require(graph.branches as? [GIBranch])
         let ranking = GICompactBranchRanking(branches: branches)

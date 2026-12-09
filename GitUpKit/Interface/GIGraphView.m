@@ -212,18 +212,14 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
   CGFloat titleSpacing = kTitleSpacing + kSpacingY;
   CGFloat titleWidth = 0;
   _horizontalInset = kSpacingX;
+  GICompactViewMetrics* compactMetrics = nil;
   if (_graph.options & kGIGraphOption_CompactLayout) {
-    CGFloat leftmost = CGFLOAT_MAX;
-    for (GINode* node in _graph.nodes) {
-      leftmost = MIN(leftmost, node.x);
-    }
-    _horizontalInset = 24 - (_graph.nodes.count ? leftmost * kSpacingX : 0);
     [self _updateCompactSpans];
-    CGSize titleSize = _CompactTitleSize(_graph);
-    titleSpacing = titleSize.height + 12;
-    titleWidth = titleSize.width;
+    compactMetrics = [[GICompactViewMetrics alloc] initWithNodes:_graph.nodes graphSize:_graph.size titleSize:_CompactTitleSize(_graph)];
+    _horizontalInset = compactMetrics.horizontalInset;
   }
-  _minSize = NSMakeSize(MAX(CONVERT_X(_graph.size.width + 1) + kSelectedLabelMaxWidth, _horizontalInset + titleWidth + 12), CONVERT_Y(_graph.size.height) + titleSpacing);
+  _minSize = compactMetrics ? compactMetrics.minimumSize : NSMakeSize(MAX(CONVERT_X(_graph.size.width + 1) + kSelectedLabelMaxWidth, _horizontalInset + titleWidth + 12), CONVERT_Y(_graph.size.height) + titleSpacing);
+  [compactMetrics release];
   [self resizeWithOldSuperviewSize:NSZeroSize];
   [self setNeedsDisplay:YES];
 }
