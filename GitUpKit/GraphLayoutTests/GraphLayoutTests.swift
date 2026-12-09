@@ -15,6 +15,60 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    private func laneSearch(_ preference: GICompactLanePreference, fan: Bool = false, trunks: UInt = 0, origin: CGFloat = 5, spacing: UInt = 4) -> GICompactLaneSearch {
+        GICompactLaneSearch(preference: preference, ancestorFan: fan, trunkOrigin: origin, trunkCount: trunks, spacing: spacing)
+    }
+
+    @Test("Swift lane search visits nearest candidates in their existing order", arguments: [false, true])
+    func swiftLaneSearchPreservesCandidateOrder(blockLeft: Bool) {
+        let range = NSRange(location: 10, length: 3)
+        let occupied: NSDictionary = blockLeft ? [4: NSIndexSet(index: 11)] : [:]
+        let search = laneSearch(GICompactLanePreference(sourceLane: 5, owned: true, incomingLane: nil))
+        #expect(search.findLane(in: range, occupied: occupied, crossings: [:], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: false) == (blockLeft ? 6 : 4))
+    }
+
+    @Test("Swift lane search distinguishes occupied rows from unrelated rows", arguments: [false, true])
+    func swiftLaneSearchRespectsRowRanges(overlaps: Bool) {
+        let search = laneSearch(GICompactLanePreference(initialLane: 5))
+        let occupied: NSDictionary = [5: NSIndexSet(index: overlaps ? 11 : 13)]
+        #expect(search.findLane(in: NSRange(location: 10, length: 3), occupied: occupied, crossings: [:], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: false) == (overlaps ? 6 : 5))
+    }
+
+    @Test("Swift lane search reserves trunk columns even in empty rows")
+    func swiftLaneSearchExcludesPermanentTrunks() {
+        let search = laneSearch(GICompactLanePreference(initialLane: 5), trunks: 2)
+        #expect(search.findLane(in: NSRange(location: 10, length: 3), occupied: [:], crossings: [:], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: true) == 6)
+    }
+
+    @Test("Swift lane search requests spacing retry for a full integration corridor")
+    func swiftLaneSearchRetriesFullCorridor() {
+        let search = laneSearch(GICompactLanePreference(sourceLane: 5, owned: true, incomingLane: 9), trunks: 2)
+        let rows = NSIndexSet(index: 10)
+        #expect(search.findLane(in: NSRange(location: 10, length: 1), occupied: [6: rows, 7: rows, 8: rows], crossings: [:], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: true) == nil)
+    }
+
+    @Test("Swift projected tips avoid crossing reservations", arguments: [false, true])
+    func swiftLaneSearchRespectsProjectedCrossings(projected: Bool) {
+        let search = laneSearch(GICompactLanePreference(initialLane: 5))
+        #expect(search.findLane(in: NSRange(location: 10, length: 1), occupied: [:], crossings: [5: NSIndexSet(index: 10)], projectedTip: projected, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: false) == (projected ? 6 : 5))
+    }
+
+    @Test("Swift lane search keeps room for labels and sibling tips")
+    func swiftLaneSearchPreservesSideRoom() {
+        let search = laneSearch(GICompactLanePreference(initialLane: 5))
+        #expect(search.findLane(in: NSRange(location: 20, length: 1), occupied: [4: NSIndexSet(index: 10)], crossings: [:], projectedTip: false, projectedLabelPadding: true, titleRow: 10, siblingRoom: nil, excludeTrunks: false) == 6)
+        let topic = laneSearch(GICompactLanePreference(sourceLane: 5, owned: true, incomingLane: nil))
+        #expect(topic.findLane(in: NSRange(location: 20, length: 1), occupied: [3: NSIndexSet(index: 10)], crossings: [:], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: NSValue(range: NSRange(location: 10, length: 1)), excludeTrunks: false) == 6)
+    }
+
+    @Test("Swift lane search permits nested detours only after strict routes are exhausted")
+    func swiftLaneSearchFallsBackToNestedRoutes() {
+        let search = laneSearch(GICompactLanePreference(sourceLane: 5, owned: true, incomingLane: nil), spacing: 1)
+        let rows = NSIndexSet(index: 10)
+        #expect(search.findLane(in: NSRange(location: 10, length: 1), occupied: [:], crossings: [4: rows, 6: rows, 3: rows, 7: rows], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: false) == 4)
+        #expect(search.findLane(in: NSRange(location: 10, length: 1), occupied: [4: rows, 6: rows], crossings: [:], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: false) == 3)
+    }
+
     @Test("Swift satellite lane bounds preserve outside placement and ancestor fans", arguments: [false, true], [false, true])
     func swiftSatelliteLaneBoundsPreservePlacement(fan: Bool, padding: Bool) {
         let first = GICompactLanePreference(satelliteSourceLane: 8, trunkLane: 5, trunkOrigin: 5, ancestorFan: fan, projectedLabelPadding: padding, incomingLane: nil)

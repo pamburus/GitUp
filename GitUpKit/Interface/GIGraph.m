@@ -722,8 +722,6 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       continue;
     }
     NSValue* siblingRoom = satelliteAnchor ? [GICompactPathAnalysis siblingRoomIn:path tipNode:tipNode satelliteAnchors:satelliteAnchors] : nil;
-    BOOL needsSideRoom = siblingRoom != nil;
-    NSRange sideRoomRange = siblingRoom ? siblingRoom.rangeValue : NSMakeRange(0, 0);
     GICompactLanePreference* preference;
     if (satelliteAnchor) {
       CGFloat trunkLane = [owners[@(satelliteAnchor.autoIncrementID)] doubleValue];
@@ -753,12 +751,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     } else {
       preference = [[GICompactLanePreference alloc] initWithInitialLane:line.x];
     }
-    CGFloat preferred = preference.preferredLane;
-    CGFloat lower = preference.lowerBound;
-    CGFloat upper = preference.upperBound;
     BOOL spinOff = preference.spinOff;
-    CGFloat sourceLane = preference.sourceLane;
-    CGFloat lane = preferred;
     NSRange range = NSMakeRange(start, end - start + 1);
     if (spinOff) {
       GINode* first = line.nodes.firstObject;
@@ -769,60 +762,23 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       NSUInteger firstRow = first.layer.index + (satelliteAnchor ? 0 : 1);
       range = NSMakeRange(firstRow, last.layer.index - firstRow);
     }
-    NSUInteger searchLimit = 2 * (occupied.count + trunk * spacing + 2);
-    for (NSUInteger distance = 0;; ++distance) {
-      if (!spinOff && (upper < CGFLOAT_MAX) && (distance > 2 * spacing * trunk)) {
-        // More concurrent integrations need more room between trunks, not a
-        // staircase spilling into outer feature lanes. This retry is bounded
-        // by the maximum number of simultaneously active paths.
-        return NO;
-      }
-      // Dense multi-way forks may need nested routes. Try strictly disjoint
-      // routes first, then the nearest free track; never search indefinitely.
-      BOOL nested = (spinOff && ancestorFan) || (spinOff && (distance >= searchLimit));
-      BOOL relaxSideRoom = spinOff && (distance >= 2 * searchLimit);
-      NSUInteger searchDistance = relaxSideRoom ? distance - 2 * searchLimit : ((nested && !ancestorFan) ? distance - searchLimit : distance);
-      CGFloat candidate = spinOff ? sourceLane + (CGFloat)(searchDistance / 2 + 1) * (searchDistance % 2 ? 1 : -1)
-                                 : preferred + (CGFloat)((distance + 1) / 2) * (distance % 2 ? 1 : -1);
-      if ((candidate < lower) || (candidate > upper)) {
-        continue;
-      }
-      NSMutableIndexSet* rows = occupied[@(candidate)];
-      BOOL intersects = rows && [rows intersectsIndexesInRange:range];
-      if (projectedTipAnchor && !relaxSideRoom) {
-        intersects |= [crossings[@(candidate)] intersectsIndexesInRange:range];
-      }
-      if (projectedLabelPadding) {
-        NSRange titleRow = NSMakeRange(tipNode.layer.index, 1);
-        if ([occupied[@(candidate - 1)] intersectsIndexesInRange:titleRow]) {
-          continue;
-        }
-      }
-      if (needsSideRoom && spinOff && !relaxSideRoom) {
-        if ((candidate - 1 < lower) || (candidate + 1 > upper) ||
-            [occupied[@(candidate - 1)] intersectsIndexesInRange:sideRoomRange] ||
-            [occupied[@(candidate + 1)] intersectsIndexesInRange:sideRoomRange]) {
-          continue;
-        }
-      }
-      if (spinOff && !nested) {
-        intersects |= [crossings[@(candidate)] intersectsIndexesInRange:range];
-        // A detour must not cross an intervening trunk or another temporary path.
-        for (CGFloat between = MIN(sourceLane, candidate) + 1; between < MAX(sourceLane, candidate); ++between) {
-          BOOL permanent = (between >= trunkOrigin) && _CompactCoordinatesEqual(remainder(between - trunkOrigin, spacing), 0) && (between < trunkOrigin + trunk * spacing);
-          if (permanent || [occupied[@(between)] intersectsIndexesInRange:range]) {
-            intersects = YES;
-            break;
-          }
-        }
-      }
-      // Trunk lanes remain reserved even where they have no node on this row.
-      BOOL trunkLane = (!line.branchMainLine || satelliteAnchor) && (candidate >= trunkOrigin) && _CompactCoordinatesEqual(remainder(candidate - trunkOrigin, spacing), 0) && (candidate < trunkOrigin + trunk * spacing);
-      if (!trunkLane && !intersects) {
-        lane = candidate;
-        break;
-      }
+    GICompactLaneSearch* search = [[GICompactLaneSearch alloc] initWithPreference:preference
+                                                                  ancestorFan:ancestorFan
+                                                                  trunkOrigin:trunkOrigin
+                                                                   trunkCount:trunk
+                                                                      spacing:spacing];
+    NSNumber* selectedLane = [search findLaneIn:range
+                                      occupied:occupied
+                                     crossings:crossings
+                                  projectedTip:projectedTipAnchor != nil
+                         projectedLabelPadding:projectedLabelPadding
+                                      titleRow:tipNode.layer.index
+                                   siblingRoom:siblingRoom
+                                 excludeTrunks:!line.branchMainLine || satelliteAnchor != nil];
+    if (!selectedLane) {
+      return NO;
     }
+    CGFloat lane = selectedLane.doubleValue;
     line.x = lane;
     [positionedLines addObject:line];
     for (GINode* node in path) {
