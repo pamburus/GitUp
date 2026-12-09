@@ -887,6 +887,31 @@ struct GraphLayoutTests {
                        y: start.y - drop * (0.15625 + 0.2109375 * entryY - 0.0703125 * exitY))
     }
 
+    @Test("A diagonal lane change joins vertical history with a curve", arguments: [-1.0, 1.0])
+    func adjacentLaneChangeKeepsCurvedJoins(direction: Double) throws {
+        try withGraph("r0 - a1(r0) - a2 - a3 - a4<main>") { graph, history in
+            let child = try #require(graph.node(for: history.mockCommit(withName: "a3")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            for case let node as GINode in graph.nodes {
+                node.setValue(node.layer.index <= child.layer.index ? 4.0 : 4.0 + direction, forKey: "x")
+            }
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let cachedBitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+            let bitmap = try #require(cachedBitmap)
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            var point = wideArrivalQuarterPoint(from: view.position(for: child), to: view.position(for: parent), diagonalEnd: false)
+            // Sample inside the outer curve edge, beyond the straight stroke's
+            // coverage; its eight-point width otherwise hides the difference.
+            point.x -= 3 * direction
+            let sx = Double(bitmap.pixelsWide) / view.bounds.width
+            let sy = Double(bitmap.pixelsHigh) / view.bounds.height
+            let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
+            let expected = try #require((child.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            #expect(abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent) < 0.15)
+        }
+    }
+
     @Test("Branch endpoints keep vertical tangents with one or many commits", arguments: [1, 3, -3])
     func endpointUsesVerticalTangent(count: Int) throws {
         let length = abs(count)

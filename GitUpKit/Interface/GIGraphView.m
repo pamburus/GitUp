@@ -1082,6 +1082,13 @@ static GICompactCurve _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
                         ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue]) ? direction : 0;
   CGFloat exitSlope = (!nodes[last].dummy &&
                        ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue]) ? direction : 0;
+  // At a 45-degree lane change, diagonal handles are collinear with the
+  // endpoints and collapse the curve to a straight stroke. Match adjacent
+  // vertical segments so their joins remain smooth through the commit dots.
+  if (fabs(fabs(end.x - start.x) - drop) < kEpsilon) {
+    if (span.location && fabs(nodes[span.location - 1].x - start.x) < kEpsilon) entrySlope = 0;
+    if (last + 1 < nodes.count && fabs(nodes[last + 1].x - end.x) < kEpsilon) exitSlope = 0;
+  }
   CGFloat entry = drop / 2 / hypot(entrySlope, 1);
   CGFloat exit = drop / 2 / hypot(exitSlope, 1);
   return (GICompactCurve){ start, CGPointMake(start.x + entrySlope * entry, start.y + entry),
