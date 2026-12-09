@@ -659,15 +659,7 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     }
     GINode* satelliteAttachment = satelliteAnchor ? MAP_COMMIT_TO_NODE(satelliteAnchor) : nil;
     if (satelliteAnchor) {
-      // Attach to the nearest already positioned shared path, which can be
-      // another remote branch rather than the original local trunk.
-      for (GINode* node in line.nodes) {
-        if (!node.dummy && (owners[@(node.commit.autoIncrementID)] ||
-            ((node.primaryLine != line) && [positionedLines containsObject:node.primaryLine]))) {
-          satelliteAttachment = node;
-          break;
-        }
-      }
+      satelliteAttachment = [GICompactPathAnalysis sharedAttachmentIn:line owners:owners positionedLines:positionedLines fallback:satelliteAttachment];
     }
     NSMutableArray<GINode*>* path = [NSMutableArray array];
     NSUInteger start = NSNotFound;

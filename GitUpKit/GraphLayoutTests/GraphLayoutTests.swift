@@ -15,6 +15,36 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift shared attachments prefer the nearest real owned node")
+    func swiftSharedAttachmentPreservesPathOrder() throws {
+        try withGraph("a0 - a1 - a2 - a3<main>\nf0(a1) - f1 - f2[origin/topic]", compact: false, virtual: true) { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f2")))
+            let middle = try #require(graph.node(for: history.mockCommit(withName: "f1")))
+            let older = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let fallback = try #require(graph.node(for: history.mockCommit(withName: "a0")))
+            let line = try #require(tip.primaryLine)
+            let middleCommit = try #require(middle.commit)
+            let olderCommit = try #require(older.commit)
+            let owners: [NSNumber: NSNumber] = [NSNumber(value: middleCommit.autoIncrementID): 0, NSNumber(value: olderCommit.autoIncrementID): 2]
+            #expect(GICompactPathAnalysis.sharedAttachment(in: line, owners: owners, positionedLines: [], fallback: fallback) === middle)
+            #expect(GICompactPathAnalysis.sharedAttachment(in: line, owners: [:], positionedLines: [line], fallback: fallback) === fallback)
+            let tipCommit = try #require(tip.commit)
+            #expect(GICompactPathAnalysis.sharedAttachment(in: line, owners: [NSNumber(value: tipCommit.autoIncrementID): 0], positionedLines: [], fallback: fallback) === tip)
+        }
+    }
+
+    @Test("Swift shared attachments use already positioned shared paths before fallback")
+    func swiftSharedAttachmentPreservesPositionedPaths() throws {
+        try withGraph("a0 - a1 - a2 - a3<main>\nf0(a1) - f1 - f2[origin/topic]", compact: false, virtual: true) { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "a3")))
+            let shared = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let fallback = try #require(graph.node(for: history.mockCommit(withName: "a0")))
+            #expect(shared.primaryLine !== tip.primaryLine)
+            #expect(GICompactPathAnalysis.sharedAttachment(in: tip.primaryLine, owners: [:], positionedLines: [shared.primaryLine], fallback: fallback) === shared)
+            #expect(GICompactPathAnalysis.sharedAttachment(in: tip.primaryLine, owners: [:], positionedLines: [], fallback: nil) == nil)
+        }
+    }
+
     @Test("Swift obstacles count route segments and exclude their own owner")
     func swiftObstacleStorageCountsCrossings() {
         let obstacles = GICompactConnectorObstacles()
