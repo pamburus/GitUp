@@ -25,6 +25,9 @@
 #define COMMIT_SKIPPED(c) skipped[c.autoIncrementID]
 #define MAP_COMMIT_TO_NODE(c) _mapping[c.autoIncrementID]
 
+@interface GIGraph () <GICompactLayoutMutation>
+@end
+
 @implementation GIGraph {
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
@@ -528,229 +531,28 @@
   }
 }
 
+- (void)placeCompactNode:(GINode*)node column:(CGFloat)column {
+  node.x = column;
+}
+
+- (void)placeCompactLine:(GILine*)line column:(CGFloat)column {
+  line.x = column;
+}
+
+- (void)placeCompactLayer:(GILayer*)layer row:(CGFloat)row {
+  layer.y = row;
+}
+
+- (void)sortCompactLayer:(GILayer*)layer {
+  [layer sortNodesByPosition];
+}
+
 - (BOOL)_computeCompactNodePositionsWithSpacing:(NSUInteger)spacing {
-  if (!_layers.count) {
-    _size = CGSizeZero;
-    return YES;
-  }
-  GICompactBranchRanking* ranking = [[GICompactBranchRanking alloc] initWithBranches:_branches];
-  NSDictionary<NSNumber*, NSNumber*>* lengths = ranking.lengths;
-  NSArray<GIBranch*>* rankedBranches = ranking.rankedBranches;
-
-  GICompactBranchSelection* selection = [[GICompactBranchSelection alloc] initWithRankedBranches:rankedBranches];
-  NSArray<GIBranch*>* branches = selection.trunkBranches;
-  NSArray<GIBranch*>* satellites = selection.satelliteBranches;
-  NSDictionary<NSNumber*, GCHistoryCommit*>* satelliteAnchors = selection.satelliteAnchors;
-
-  GICompactBranchOwnership* ownership = [[GICompactBranchOwnership alloc] initWithTrunkBranches:branches lengths:lengths];
-  NSDictionary<NSNumber*, GIBranch*>* owningBranches = ownership.owningBranches;
-  NSArray<GIBranch*>* displayBranches = ownership.displayBranches;
-  GICompactLaneReservations* reservations = [[GICompactLaneReservations alloc] init];
-  NSDictionary* occupied = reservations.occupied;
-  NSDictionary* crossings = reservations.crossings;
-  GICompactTipClassification* tipClassification = [[GICompactTipClassification alloc] initWithRankedBranches:rankedBranches owningBranches:owningBranches];
-  NSUInteger projectedTipCount = tipClassification.projectedTipCount;
-  NSDictionary<NSNumber*, GCHistoryCommit*>* projectedTipAnchors = tipClassification.projectedTipAnchors;
-  NSSet<NSNumber*>* multilineTipCommits = tipClassification.multilineTipCommits;
-  GICompactTrunkPlacement* trunkPlacement = [[GICompactTrunkPlacement alloc] initWithDisplayBranches:displayBranches owningBranches:owningBranches satelliteCount:satellites.count projectedTipCount:projectedTipCount spacing:spacing];
-  CGFloat trunkOrigin = trunkPlacement.origin;
-  NSUInteger trunk = trunkPlacement.count;
-  NSDictionary<GIBranch*, NSNumber*>* trunkLanes = trunkPlacement.lanes;
-  NSDictionary<NSNumber*, NSNumber*>* owners = trunkPlacement.owners;
-  for (GIBranch* branch in displayBranches) {
-    branch.mainLine.x = trunkLanes[branch].doubleValue;
-  }
-  for (GINode* node in _nodes) {
-    NSNumber* owner = owners[@(node.commit.autoIncrementID)];
-    if (!node.dummy && owner) {
-      node.x = owner.doubleValue;
-      [reservations reserveWithLane:node.x row:node.layer.index];
-    }
-  }
-
-  // Reserve label padding only for multiline tips on their own trunk.
-  NSMutableSet<NSNumber*>* titlePaddingColumns = [NSMutableSet set];
-  for (GIBranch* branch in [tipClassification paddedTrunksIn:rankedBranches trunkBranches:[NSSet setWithArray:branches]]) {
-    [reservations reserveWithLane:branch.mainLine.x - 1 row:branch.tipNode.layer.index];
-    [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
-  }
-
-  GICompactSideGroups* grouping = [[GICompactSideGroups alloc] initWithRanking:ranking selection:selection ownership:ownership tips:tipClassification];
-  NSSet<GIBranch*>* relatedSatellites = grouping.relatedSatellites;
-  NSArray<GILine*>* lines = [grouping orderedLines:_lines owners:owners];
-  NSMutableSet<GILine*>* positionedLines = [NSMutableSet set];
-  for (GILine* line in lines) {
-    GINode* tipNode = line.nodes.firstObject;
-    GICompactLineClassification* classification = [[GICompactLineClassification alloc] initWithLine:line projectedTipAnchors:projectedTipAnchors satelliteAnchors:satelliteAnchors multilineTipCommits:multilineTipCommits relatedSatellites:relatedSatellites grouping:grouping];
-    GCHistoryCommit* projectedTipAnchor = classification.projectedTipAnchor;
-    GCHistoryCommit* satelliteAnchor = classification.satelliteAnchor;
-    BOOL ancestorFan = classification.ancestorFan;
-    BOOL projectedLabelPadding = classification.projectedLabelPadding;
-    if (line.branchMainLine && !satelliteAnchor) {
-      NSDictionary<NSNumber*, NSNumber*>* waits = [GICompactPathAnalysis trunkWaitLanesIn:line initialLane:line.x];
-      for (NSNumber* index in waits) {
-        GINode* node = line.nodes[index.unsignedIntegerValue];
-        node.x = waits[index].doubleValue;
-        [reservations reserveWithLane:node.x row:node.layer.index];
-      }
-      [positionedLines addObject:line];
-      continue;
-    }
-    GINode* satelliteAttachment = satelliteAnchor ? MAP_COMMIT_TO_NODE(satelliteAnchor) : nil;
-    if (satelliteAnchor) {
-      satelliteAttachment = [GICompactPathAnalysis sharedAttachmentIn:line owners:owners positionedLines:positionedLines fallback:satelliteAttachment];
-    }
-    GICompactPathPlacement* placement = [[GICompactPathPlacement alloc] initWithLine:line owners:owners satellite:satelliteAnchor != nil attachment:satelliteAttachment];
-    NSArray<GINode*>* path = placement.path;
-    NSDictionary<NSNumber*, NSNumber*>* sharedWaitLanes = placement.sharedWaitLanes;
-    for (NSNumber* index in sharedWaitLanes) {
-      GINode* node = line.nodes[index.unsignedIntegerValue];
-      node.x = sharedWaitLanes[index].doubleValue;
-      [reservations reserveWithLane:node.x row:node.layer.index];
-    }
-    if (!path.count) {
-      continue;
-    }
-    NSValue* siblingRoom = satelliteAnchor ? [GICompactPathAnalysis siblingRoomIn:path tipNode:tipNode satelliteAnchors:satelliteAnchors] : nil;
-    GICompactLanePreference* preference;
-    if (satelliteAnchor) {
-      CGFloat trunkLane = [owners[@(satelliteAnchor.autoIncrementID)] doubleValue];
-      NSNumber* incoming = [GICompactPathAnalysis incomingLaneIn:path owners:owners sourceLane:trunkLane];
-      preference = [[GICompactLanePreference alloc] initWithSatelliteSourceLane:satelliteAttachment.x
-                                                                     trunkLane:trunkLane
-                                                                   trunkOrigin:trunkOrigin
-                                                                   ancestorFan:ancestorFan
-                                                         projectedLabelPadding:projectedLabelPadding
-                                                                  incomingLane:incoming];
-    } else if (!line.branchMainLine) {
-      preference = [[GICompactLanePreference alloc] initWithSidePath:line path:path owners:owners];
-    } else {
-      preference = [[GICompactLanePreference alloc] initWithInitialLane:line.x];
-    }
-    GINode* first = line.nodes.firstObject;
-    GINode* last = satelliteAnchor ? satelliteAttachment : line.nodes.lastObject;
-    NSRange range = [GICompactPathAnalysis reservationRangeIn:path
-                                                    spinOff:preference.spinOff
-                                                   firstRow:first.layer.index
-                                                    lastRow:last.layer.index
-                                                  satellite:satelliteAnchor != nil];
-    GICompactLaneSearch* search = [[GICompactLaneSearch alloc] initWithPreference:preference
-                                                                  ancestorFan:ancestorFan
-                                                                  trunkOrigin:trunkOrigin
-                                                                   trunkCount:trunk
-                                                                      spacing:spacing];
-    NSNumber* selectedLane = [search findLaneIn:range
-                                      occupied:occupied
-                                     crossings:crossings
-                                  projectedTip:projectedTipAnchor != nil
-                         projectedLabelPadding:projectedLabelPadding
-                                      titleRow:tipNode.layer.index
-                                   siblingRoom:siblingRoom
-                                 excludeTrunks:!line.branchMainLine || satelliteAnchor != nil];
-    if (!selectedLane) {
-      return NO;
-    }
-    CGFloat lane = selectedLane.doubleValue;
-    line.x = lane;
-    [positionedLines addObject:line];
-    for (GINode* node in path) {
-      node.x = lane;
-      [reservations reserveWithLane:lane row:node.layer.index];
-    }
-    if (!line.branchMainLine || satelliteAnchor) {
-      [reservations extendExistingLane:lane range:range];
-    }
-    if (projectedLabelPadding) {
-      [reservations reserveWithLane:lane - 1 row:tipNode.layer.index];
-      [titlePaddingColumns addObject:@(lane - 1)];
-    }
-    for (NSUInteger i = 1; i < line.nodes.count; ++i) {
-      GINode* child = line.nodes[i - 1];
-      GINode* parent = line.nodes[i];
-      [reservations reserveCrossingFromLane:child.x fromRow:child.layer.index toLane:parent.x toRow:parent.layer.index];
-    }
-  }
-  // Reserve a fresh column when a pure merge connector was pushed outside
-  // its endpoints by full-height lane occupancy. Inserting a column preserves
-  // every existing lane's order and makes room without retrying trunk spacing.
-  void (^insertColumn)(CGFloat) = ^(CGFloat insertion) {
-    GICompactColumnInsertion* mapping = [[GICompactColumnInsertion alloc] initWithInsertion:insertion nodes:_nodes lines:_lines paddingColumns:titlePaddingColumns];
-    NSDictionary<NSNumber*, NSNumber*>* shiftedColumns = mapping.columns;
-    for (GINode* node in _nodes) node.x = shiftedColumns[@(node.x)].doubleValue;
-    for (GILine* line in _lines) line.x = shiftedColumns[@(line.x)].doubleValue;
-    [titlePaddingColumns setSet:mapping.paddingColumns];
-  };
-  GICompactConnectorObstacles* obstacles = [[GICompactConnectorObstacles alloc] init];
-  for (GILine* line in _lines) [obstacles appendWithLine:line];
-  NSMutableArray<NSNumber*>* localTrunkLanes = [NSMutableArray array];
-  for (GIBranch* branch in displayBranches) {
-    if (branch.localBranches.count) [localTrunkLanes addObject:@(branch.mainLine.x)];
-  }
-  GICompactTrunkCorridor* localCorridor = [[GICompactTrunkCorridor alloc] initWithLanes:localTrunkLanes];
-  for (GILine* line in _lines) {
-    NSArray<GINode*>* nodes = line.nodes;
-    NSNumber* connectorEnd = [GICompactPathAnalysis mergeConnectorEndIn:line owners:owners];
-    if (!connectorEnd) continue;
-    NSUInteger connectionEnd = connectorEnd.unsignedIntegerValue;
-    GINode* source = nodes.firstObject;
-    GINode* destination = nodes[connectionEnd];
-    // Score half-cell gaps before inserting a column into the existing layout.
-    CGFloat lane = [GICompactPathAnalysis connectorInsertionLaneFrom:CGPointMake(source.x, source.layer.y)
-                                                                 to:CGPointMake(destination.x, destination.layer.y)
-                                                      crossingCount:^NSUInteger(GICompactConnectorRoute* candidateRoute) {
-      return [obstacles crossingsWithRoute:candidateRoute excluding:line];
-    }];
-    // Temporary routing must not expand the permanent trunk corridor. Its
-    // existing lanes are reused; new capacity belongs outside those trunks.
-    if ([localCorridor blocksInsertionAt:lane]) continue;
-    insertColumn(lane);
-    [localCorridor insertColumnAt:lane];
-    [obstacles insertColumnAt:lane];
-    for (NSUInteger i = 1; i < connectionEnd; ++i) nodes[i].x = lane;
-    line.x = lane;
-    [obstacles rerouteWithOwner:line fromRow:source.layer.y toRow:destination.layer.y lane:lane];
-  }
-  // Ancestor markers on remote paths may be allocated after nearby lanes fill.
-  // Keep these short prefixes beside their actual commit, inserting a column
-  // when necessary instead of crossing unrelated branches to reach an outer lane.
-  for (GIBranch* branch in rankedBranches) {
-    NSArray<GINode*>* nodes = branch.mainLine.nodes;
-    NSNumber* prefixInsertion = [GICompactPathAnalysis remotePrefixInsertionFor:branch owners:owners];
-    if (!prefixInsertion) continue;
-    CGFloat insertion = prefixInsertion.doubleValue;
-    insertColumn(insertion);
-    for (NSUInteger i = 0; i + 1 < nodes.count; ++i) nodes[i].x = insertion;
-    branch.mainLine.x = insertion;
-  }
-  // Fixed trunk spacing is an allocation aid, not permanent blank space.
-  // Remove globally empty columns with an order-preserving mapping, retaining
-  // the explicit padding needed by multiline reference labels.
-  GICompactColumnMapping* columnMapping = [[GICompactColumnMapping alloc] initWithNodes:_nodes paddingColumns:titlePaddingColumns];
-  NSDictionary<NSNumber*, NSNumber*>* compactColumns = columnMapping.columns;
-  for (GINode* node in _nodes) {
-    node.x = compactColumns[@(node.x)].doubleValue;
-  }
-  for (GILine* line in _lines) {
-    NSNumber* compact = compactColumns[@(line.x)];
-    if (compact) {
-      line.x = compact.doubleValue;
-    }
-  }
-
-  CGFloat maxX = 0;
-  for (GILayer* layer in _layers) {
-    layer.y = layer.index;
-    [layer sortNodesByPosition];
-    for (GINode* node in layer.nodes) {
-      maxX = MAX(maxX, node.x);
-    }
-  }
-  _size = CGSizeMake(maxX, _layers.count - 1);
-  _compactCommitBranches = [owningBranches copy];
-  // Title rendering, like hit testing, expects left-to-right order.
-  [_branches sortUsingComparator:^NSComparisonResult(GIBranch* first, GIBranch* second) {
-    return [@(first.tipNode.x) compare:@(second.tipNode.x)];
-  }];
+  GICompactLayoutResult* result = [GICompactLayout computeWithNodes:_nodes layers:_layers lines:_lines branches:_branches spacing:spacing mutation:self];
+  if (!result) return NO;
+  _size = result.size;
+  _compactCommitBranches = result.owningBranches;
+  _branches = [result.orderedBranches mutableCopy];
   return YES;
 }
 

@@ -1,0 +1,208 @@
+import Foundation
+
+/// Narrow bridge to coordinate mutation and private layer sorting.
+@objc public protocol GICompactLayoutMutation: NSObjectProtocol {
+    @objc(placeCompactNode:column:) func place(node: GINode, column: CGFloat)
+    @objc(placeCompactLine:column:) func place(line: GILine, column: CGFloat)
+    @objc(placeCompactLayer:row:) func place(layer: GILayer, row: CGFloat)
+    @objc(sortCompactLayer:) func sortNodes(in layer: GILayer)
+}
+
+@objc(GICompactLayoutResult)
+public final class GICompactLayoutResult: NSObject {
+    @objc public let size: CGSize
+    @objc public let owningBranches: [NSNumber: GIBranch]
+    @objc public let orderedBranches: [GIBranch]
+
+    fileprivate init(size: CGSize, owningBranches: [NSNumber: GIBranch], orderedBranches: [GIBranch]) {
+        self.size = size
+        self.owningBranches = owningBranches
+        self.orderedBranches = orderedBranches
+        super.init()
+    }
+}
+
+/// One compact placement pass. Nil requests a retry with wider trunk spacing.
+@objc(GICompactLayout)
+public final class GICompactLayout: NSObject {
+    @objc public static func compute(
+        nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
+        spacing: UInt, mutation: any GICompactLayoutMutation
+    ) -> GICompactLayoutResult? {
+        guard !layers.isEmpty else {
+            return GICompactLayoutResult(size: .zero, owningBranches: [:], orderedBranches: branches)
+        }
+        let ranking = GICompactBranchRanking(branches: branches)
+        let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+        let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+        let tips = GICompactTipClassification(rankedBranches: ranking.rankedBranches, owningBranches: ownership.owningBranches)
+        let trunks = GICompactTrunkPlacement(displayBranches: ownership.displayBranches, owningBranches: ownership.owningBranches,
+                                            satelliteCount: UInt(selection.satelliteBranches.count),
+                                            projectedTipCount: tips.projectedTipCount, spacing: spacing)
+        let owners = trunks.owners
+        let reservations = GICompactLaneReservations()
+        var realNodes: [NSNumber: GINode] = [:]
+        for branch in ownership.displayBranches {
+            if let line = branch.mainLine {
+                mutation.place(line: line, column: CGFloat(trunks.lanes[branch]?.doubleValue ?? 0))
+            }
+        }
+        for node in nodes where !node.isDummy {
+            guard let commit = node.commit else { continue }
+            let key = NSNumber(value: commit.autoIncrementID)
+            realNodes[key] = node
+            if let lane = owners[key] {
+                mutation.place(node: node, column: CGFloat(lane.doubleValue))
+                reservations.reserve(lane: node.x, row: node.layer.index)
+            }
+        }
+        var titlePadding: Set<NSNumber> = []
+        for branch in tips.paddedTrunks(in: ranking.rankedBranches, trunkBranches: Set(selection.trunkBranches)) {
+            guard let line = branch.mainLine, let tip = branch.tipNode else { continue }
+            reservations.reserve(lane: line.x - 1, row: tip.layer.index)
+            titlePadding.insert(NSNumber(value: Double(line.x - 1)))
+        }
+
+        let grouping = GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
+        var positioned: Set<GILine> = []
+        func applyWaits(_ waits: [NSNumber: NSNumber], to line: GILine) {
+            let path = line.nodes as? [GINode] ?? []
+            for (index, lane) in waits {
+                let node = path[index.intValue]
+                mutation.place(node: node, column: CGFloat(lane.doubleValue))
+                reservations.reserve(lane: node.x, row: node.layer.index)
+            }
+        }
+        for line in grouping.orderedLines(lines, owners: owners) {
+            let lineNodes = line.nodes as? [GINode] ?? []
+            guard let tip = lineNodes.first else { continue }
+            let classification = GICompactLineClassification(
+                line: line, projectedTipAnchors: tips.projectedTipAnchors,
+                satelliteAnchors: selection.satelliteAnchors, multilineTipCommits: tips.multilineTipCommits,
+                relatedSatellites: grouping.relatedSatellites, grouping: grouping)
+            let anchor = classification.satelliteAnchor
+            if line.isBranchMainLine && anchor == nil {
+                applyWaits(GICompactPathAnalysis.trunkWaitLanes(in: line, initialLane: line.x), to: line)
+                positioned.insert(line)
+                continue
+            }
+            var attachment = anchor.flatMap { realNodes[NSNumber(value: $0.autoIncrementID)] }
+            if anchor != nil {
+                attachment = GICompactPathAnalysis.sharedAttachment(in: line, owners: owners, positionedLines: positioned, fallback: attachment)
+            }
+            let placement = GICompactPathPlacement(line: line, owners: owners, satellite: anchor != nil, attachment: attachment)
+            let path = placement.path
+            applyWaits(placement.sharedWaitLanes, to: line)
+            if path.isEmpty { continue }
+            let siblingRoom = anchor == nil ? nil : GICompactPathAnalysis.siblingRoom(in: path, tipNode: tip, satelliteAnchors: selection.satelliteAnchors)
+            let preference: GICompactLanePreference
+            if let anchor {
+                let trunkLane = CGFloat(owners[NSNumber(value: anchor.autoIncrementID)]?.doubleValue ?? 0)
+                let incoming = GICompactPathAnalysis.incomingLane(in: path, owners: owners, sourceLane: trunkLane)
+                preference = GICompactLanePreference(
+                    satelliteSourceLane: attachment?.x ?? 0, trunkLane: trunkLane, trunkOrigin: trunks.origin,
+                    ancestorFan: classification.ancestorFan, projectedLabelPadding: classification.projectedLabelPadding,
+                    incomingLane: incoming)
+            } else if !line.isBranchMainLine {
+                preference = GICompactLanePreference(sidePath: line, path: path, owners: owners)
+            } else {
+                preference = GICompactLanePreference(initialLane: line.x)
+            }
+            let last = anchor == nil ? lineNodes.last : attachment
+            let range = GICompactPathAnalysis.reservationRange(
+                in: path, spinOff: preference.spinOff, firstRow: tip.layer.index,
+                lastRow: last?.layer.index ?? 0, satellite: anchor != nil)
+            let search = GICompactLaneSearch(preference: preference, ancestorFan: classification.ancestorFan,
+                                             trunkOrigin: trunks.origin, trunkCount: trunks.count, spacing: spacing)
+            guard let selected = search.findLane(
+                in: range, occupied: reservations.occupied, crossings: reservations.crossings,
+                projectedTip: classification.projectedTipAnchor != nil,
+                projectedLabelPadding: classification.projectedLabelPadding, titleRow: tip.layer.index,
+                siblingRoom: siblingRoom, excludeTrunks: !line.isBranchMainLine || anchor != nil) else { return nil }
+            let lane = CGFloat(selected.doubleValue)
+            mutation.place(line: line, column: lane)
+            positioned.insert(line)
+            for node in path {
+                mutation.place(node: node, column: lane)
+                reservations.reserve(lane: lane, row: node.layer.index)
+            }
+            if !line.isBranchMainLine || anchor != nil {
+                reservations.extendExistingLane(lane, range: range)
+            }
+            if classification.projectedLabelPadding {
+                reservations.reserve(lane: lane - 1, row: tip.layer.index)
+                titlePadding.insert(NSNumber(value: Double(lane - 1)))
+            }
+            for (child, parent) in zip(lineNodes, lineNodes.dropFirst()) {
+                reservations.reserveCrossing(fromLane: child.x, fromRow: child.layer.index, toLane: parent.x, toRow: parent.layer.index)
+            }
+        }
+
+        // Insertion preserves every existing column's order.
+        func insertColumn(_ lane: CGFloat) {
+            let mapping = GICompactColumnInsertion(insertion: lane, nodes: nodes, lines: lines, paddingColumns: titlePadding)
+            for node in nodes {
+                mutation.place(node: node, column: CGFloat(mapping.columns[NSNumber(value: Double(node.x))]?.doubleValue ?? 0))
+            }
+            for line in lines {
+                mutation.place(line: line, column: CGFloat(mapping.columns[NSNumber(value: Double(line.x))]?.doubleValue ?? 0))
+            }
+            titlePadding = mapping.paddingColumns
+        }
+        let obstacles = GICompactConnectorObstacles()
+        for line in lines { obstacles.append(line: line) }
+        let localLanes = ownership.displayBranches.compactMap { branch -> NSNumber? in
+            guard !(branch.tipNode?.commit?.localBranches?.isEmpty ?? true), let line = branch.mainLine else { return nil }
+            return NSNumber(value: Double(line.x))
+        }
+        let corridor = GICompactTrunkCorridor(lanes: localLanes)
+        for line in lines {
+            let path = line.nodes as? [GINode] ?? []
+            guard let end = GICompactPathAnalysis.mergeConnectorEnd(in: line, owners: owners),
+                  let source = path.first else { continue }
+            let index = end.intValue
+            let destination = path[index]
+            let lane = GICompactPathAnalysis.connectorInsertionLane(
+                from: CGPoint(x: source.x, y: source.layer.y),
+                to: CGPoint(x: destination.x, y: destination.layer.y)) { route in
+                    obstacles.crossings(route: route, excluding: line)
+                }
+            if corridor.blocksInsertion(at: lane) { continue }
+            insertColumn(lane)
+            corridor.insertColumn(at: lane)
+            obstacles.insertColumn(at: lane)
+            for node in path[1..<index] { mutation.place(node: node, column: lane) }
+            mutation.place(line: line, column: lane)
+            obstacles.reroute(owner: line, fromRow: source.layer.y, toRow: destination.layer.y, lane: lane)
+        }
+        for branch in ranking.rankedBranches {
+            guard let insertion = GICompactPathAnalysis.remotePrefixInsertion(for: branch, owners: owners),
+                  let line = branch.mainLine else { continue }
+            let lane = CGFloat(insertion.doubleValue)
+            insertColumn(lane)
+            for case let node as GINode in line.nodes.dropLast() { mutation.place(node: node, column: lane) }
+            mutation.place(line: line, column: lane)
+        }
+
+        let mapping = GICompactColumnMapping(nodes: nodes, paddingColumns: titlePadding).columns
+        for node in nodes {
+            mutation.place(node: node, column: CGFloat(mapping[NSNumber(value: Double(node.x))]?.doubleValue ?? 0))
+        }
+        for line in lines {
+            if let column = mapping[NSNumber(value: Double(line.x))] {
+                mutation.place(line: line, column: CGFloat(column.doubleValue))
+            }
+        }
+        var maxX: CGFloat = 0
+        for layer in layers {
+            mutation.place(layer: layer, row: CGFloat(layer.index))
+            mutation.sortNodes(in: layer)
+            for case let node as GINode in layer.nodes { maxX = max(maxX, node.x) }
+        }
+        let ordered = branches.sorted {
+            NSNumber(value: Double($0.tipNode?.x ?? 0)).compare(NSNumber(value: Double($1.tipNode?.x ?? 0))) == .orderedAscending
+        }
+        return GICompactLayoutResult(size: CGSize(width: maxX, height: CGFloat(layers.count - 1)),
+                                     owningBranches: ownership.owningBranches, orderedBranches: ordered)
+    }
+}

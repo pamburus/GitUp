@@ -15,6 +15,55 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift layout coordinator preserves complete graph geometry", arguments: [
+        "a0 - a1 - a2<main>",
+        "a0 - a1 - a2 - a3 - a4 - a5 - a6<main>\nf0(a1) - f1 - f2[origin/topic]\ng0(a2) - g1[origin/other]",
+        "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8 - a9 - a10<main>\nf0(r0) - f1 - f2 - f3\nm0(a9,f3)\nm1(a10,f3,m0)<topic>\ng0(r0)<outer>"
+    ])
+    func swiftLayoutCoordinatorPreservesGeometry(notation: String) throws {
+        try withGraph(notation, virtual: true) { graph, _ in
+            let nodes = try #require(graph.nodes as? [GINode])
+            let layers = try #require(graph.layers as? [GILayer])
+            let lines = try #require(graph.lines as? [GILine])
+            let branches = try #require(graph.branches as? [GIBranch])
+            let originalNodes = nodes.map { $0.x }
+            let originalLines = lines.map { $0.x }
+            let originalSize = graph.size
+            // Baselines captured from the Objective-C coordinator before switching.
+            let expectedNodes: [CGFloat]
+            let expectedLines: [CGFloat]
+            let expectedSize: CGSize
+            if notation.hasPrefix("r0") {
+                expectedNodes = [4, 2, 1, 4, 2, 1, 3, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 2]
+                expectedLines = [4, 2, 1, 1, 3, 0]
+                expectedSize = CGSize(width: 4, height: 11)
+            } else if notation.contains("origin/topic") {
+                expectedNodes = [2, 1, 3, 2, 1, 3, 2, 1, 3, 2, 1, 3, 3, 1, 3, 3]
+                expectedLines = [2, 1, 3]
+                expectedSize = CGSize(width: 3, height: 6)
+            } else {
+                expectedNodes = [1, 1, 1]
+                expectedLines = [1]
+                expectedSize = CGSize(width: 1, height: 2)
+            }
+            #expect(originalNodes == expectedNodes)
+            #expect(originalLines == expectedLines)
+            #expect(originalSize == expectedSize)
+            let mutation = try #require(graph as? any GICompactLayoutMutation)
+            var spacing: UInt = 4
+            var result: GICompactLayoutResult?
+            while result == nil && spacing <= 256 {
+                result = GICompactLayout.compute(nodes: nodes, layers: layers, lines: lines, branches: branches, spacing: spacing, mutation: mutation)
+                spacing *= 2
+            }
+            let layout = try #require(result)
+            #expect(nodes.map { $0.x } == originalNodes)
+            #expect(lines.map { $0.x } == originalLines)
+            #expect(layout.size == originalSize)
+            #expect(layout.orderedBranches == branches)
+        }
+    }
+
     @Test("Swift column mappings read node and line positions directly")
     func swiftColumnMappingReadsGraphCoordinates() throws {
         try withGraph("a0 - a1 - a2<main>", compact: false) { graph, _ in
