@@ -1,8 +1,23 @@
 import Foundation
 
-/// Inspects unpositioned paths without changing nodes, lanes, or reservations.
+/// Inspects paths and connector geometry without changing graph state.
 @objc(GICompactPathAnalysis)
 public final class GICompactPathAnalysis: NSObject {
+    /// Counts only proper crossings. Shared endpoints, collinear overlaps and
+    /// orientation products within the existing tolerance do not block a route.
+    @objc(segmentsCrossFrom:to:from:to:)
+    public static func segmentsCross(from a: CGPoint, to b: CGPoint, from c: CGPoint, to d: CGPoint) -> Bool {
+        if max(a.y, b.y) < min(c.y, d.y) || max(c.y, d.y) < min(a.y, b.y) ||
+            max(a.x, b.x) < min(c.x, d.x) || max(c.x, d.x) < min(a.x, b.x) {
+            return false
+        }
+        func orientation(_ p: CGPoint, _ q: CGPoint, _ r: CGPoint) -> CGFloat {
+            (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+        }
+        return orientation(a, b, c) * orientation(a, b, d) < -0.0001 &&
+            orientation(c, d, a) * orientation(c, d, b) < -0.0001
+    }
+
     /// A remote marker containing only its own dummy prefix can move beside
     /// its real attachment when the allocated lane is more than two cells away.
     @objc public static func remotePrefixInsertion(

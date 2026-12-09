@@ -15,6 +15,28 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift connector crossings exclude endpoints and collinear overlaps")
+    func swiftConnectorCrossingBoundaries() {
+        let a = CGPoint(x: 0, y: 0)
+        let b = CGPoint(x: 2, y: 2)
+        let cases: [(CGPoint, CGPoint, Bool)] = [
+            (CGPoint(x: 0, y: 2), CGPoint(x: 2, y: 0), true),
+            (CGPoint(x: 2, y: 2), CGPoint(x: 3, y: 0), false),
+            (CGPoint(x: 1, y: 1), CGPoint(x: 1, y: 3), false),
+            (CGPoint(x: 1, y: 1), CGPoint(x: 3, y: 3), false),
+            (CGPoint(x: 3, y: 0), CGPoint(x: 3, y: 2), false),
+            (CGPoint(x: 0, y: 3), CGPoint(x: 2, y: 3), false),
+            (CGPoint(x: 1, y: 1), CGPoint(x: 1, y: 1), false),
+            (CGPoint(x: 1, y: 0.999), CGPoint(x: 1, y: 1.001), false),
+            (CGPoint(x: 1, y: 0.99), CGPoint(x: 1, y: 1.01), true)
+        ]
+        for (c, d, expected) in cases {
+            #expect(GICompactPathAnalysis.segmentsCross(from: a, to: b, from: c, to: d) == expected)
+            #expect(GICompactPathAnalysis.segmentsCross(from: d, to: c, from: b, to: a) == expected)
+            #expect(GICompactPathAnalysis.segmentsCross(from: c, to: d, from: a, to: b) == expected)
+        }
+    }
+
     @Test("Swift remote ancestor prefixes retain the two-cell distance threshold", arguments: [-3.0, -2.0, 2.0, 3.0])
     func swiftRemotePrefixPreservesDistance(distance: Double) throws {
         try withGraph("a0 - a1 - a2[origin/older] - a3 - a4<main>", compact: false, virtual: true) { graph, _ in
