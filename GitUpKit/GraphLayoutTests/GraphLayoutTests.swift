@@ -15,6 +15,30 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift obstacle grouping coalesces only consecutive vertical segments")
+    func swiftObstacleGroupingPreservesSegments() {
+        func ranges(_ columns: [NSNumber]) -> [NSRange] {
+            GICompactPathAnalysis.obstacleRanges(columns: columns).map(\.rangeValue)
+        }
+        #expect(ranges([]).isEmpty)
+        #expect(ranges([3]).isEmpty)
+        #expect(ranges([3, 3]) == [NSRange(location: 0, length: 1)])
+        #expect(ranges([3, 3, 3, 4, 4, 4, 3]) == [
+            NSRange(location: 0, length: 2), NSRange(location: 2, length: 1),
+            NSRange(location: 3, length: 2), NSRange(location: 5, length: 1)
+        ])
+        #expect(ranges([0, 1, 2]) == [NSRange(location: 0, length: 1), NSRange(location: 1, length: 1)])
+    }
+
+    @Test("Swift obstacle grouping retains its start-relative coordinate tolerance")
+    func swiftObstacleGroupingPreservesTolerance() {
+        let columns: [NSNumber] = [0, 0.0000006, 0.0000012, 0.0000018]
+        let ranges = GICompactPathAnalysis.obstacleRanges(columns: columns).map(\.rangeValue)
+        #expect(ranges == [NSRange(location: 0, length: 2), NSRange(location: 2, length: 1)])
+        let boundary = GICompactPathAnalysis.obstacleRanges(columns: [0, 0.000001, 0.000001]).map(\.rangeValue)
+        #expect(boundary == [NSRange(location: 0, length: 1), NSRange(location: 1, length: 1)])
+    }
+
     @Test("Swift connector lane search prefers fewer crossings before shorter departure", arguments: [false, true])
     func swiftConnectorLaneSearchPreservesPriority(reverse: Bool) {
         let source = CGPoint(x: reverse ? 8 : 0, y: 0)

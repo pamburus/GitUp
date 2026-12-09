@@ -796,13 +796,15 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
   NSMutableData* obstacleData = [NSMutableData data];
   for (GILine* line in _lines) {
     NSArray<GINode*>* nodes = line.nodes;
-    for (NSUInteger first = 0; first + 1 < nodes.count;) {
-      NSUInteger last = first + 1;
-      while (last + 1 < nodes.count && _CompactCoordinatesEqual(nodes[first].x, nodes[last].x) && _CompactCoordinatesEqual(nodes[last].x, nodes[last + 1].x)) ++last;
-      GIConnectorObstacle segment = { CGPointMake(nodes[first].x, nodes[first].layer.y),
-                                      CGPointMake(nodes[last].x, nodes[last].layer.y), line };
+    NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:nodes.count];
+    for (GINode* node in nodes) [columns addObject:@(node.x)];
+    for (NSValue* value in [GICompactPathAnalysis obstacleRangesWithColumns:columns]) {
+      NSRange range = value.rangeValue;
+      GINode* first = nodes[range.location];
+      GINode* last = nodes[NSMaxRange(range)];
+      GIConnectorObstacle segment = { CGPointMake(first.x, first.layer.y),
+                                      CGPointMake(last.x, last.layer.y), line };
       [obstacleData appendBytes:&segment length:sizeof(segment)];
-      first = last;
     }
   }
   CGFloat firstLocalTrunk = CGFLOAT_MAX, lastLocalTrunk = -CGFLOAT_MAX;

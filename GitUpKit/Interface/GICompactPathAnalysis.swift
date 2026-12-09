@@ -3,6 +3,24 @@ import Foundation
 /// Inspects paths and connector geometry without changing graph state.
 @objc(GICompactPathAnalysis)
 public final class GICompactPathAnalysis: NSObject {
+    /// Coalesces vertical waiting runs so long histories do not multiply
+    /// crossing checks. Each range runs from its first to last node index.
+    @objc public static func obstacleRanges(columns: [NSNumber]) -> [NSValue] {
+        var ranges: [NSValue] = []
+        var first = 0
+        while first + 1 < columns.count {
+            var last = first + 1
+            while last + 1 < columns.count &&
+                abs(columns[first].doubleValue - columns[last].doubleValue) < 0.000001 &&
+                abs(columns[last].doubleValue - columns[last + 1].doubleValue) < 0.000001 {
+                last += 1
+            }
+            ranges.append(NSValue(range: NSRange(location: first, length: last - first)))
+            first = last
+        }
+        return ranges
+    }
+
     /// Scores the gaps between endpoint lanes without moving graph coordinates.
     /// Equal crossing counts prefer the shortest departure, retaining the first
     /// candidate when both scores tie.
