@@ -6,6 +6,31 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
+    @Test("Swift curves preserve endpoint handles and opposite-side fans", arguments: [-1.0, 1.0])
+    func swiftCurveHandles(direction: Double) {
+        let endpoint = GICompactCurve(start: .zero, end: CGPoint(x: direction * 2, y: 2), entryDiagonal: false, exitDiagonal: false)
+        #expect(endpoint.firstControl == CGPoint(x: 0, y: 1))
+        #expect(endpoint.secondControl == CGPoint(x: direction * 2, y: 1))
+        let fan = GICompactCurve(start: .zero, end: CGPoint(x: direction * 2, y: 2), entryDiagonal: true, exitDiagonal: true)
+        #expect(abs(fan.firstControl.x - direction / sqrt(2)) < 0.000001)
+        #expect(abs(fan.secondControl.y - (2 - 1 / sqrt(2))) < 0.000001)
+        #expect(abs(fan.x(atRow: 1) - direction) < 0.00001)
+        #expect(abs(fan.x(atRow: -1)) < 0.000001)
+        #expect(abs(fan.x(atRow: 3) - direction * 2) < 0.000001)
+    }
+
+    @Test("Swift curve clearance distinguishes crossing, separated and disjoint rows")
+    func swiftCurveClearance() {
+        let diagonal = GICompactCurve(start: .zero, end: CGPoint(x: 2, y: 2), entryDiagonal: true, exitDiagonal: true)
+        let crossing = GICompactCurve(start: CGPoint(x: 2, y: 0), end: CGPoint(x: 0, y: 2), entryDiagonal: false, exitDiagonal: false)
+        let separate = GICompactCurve(start: CGPoint(x: 3, y: 0), end: CGPoint(x: 3, y: 2), entryDiagonal: false, exitDiagonal: false)
+        let later = GICompactCurve(start: CGPoint(x: 0, y: 3), end: CGPoint(x: 2, y: 5), entryDiagonal: true, exitDiagonal: true)
+        #expect(diagonal.intersects(crossing))
+        #expect(!diagonal.intersects(separate))
+        #expect(!diagonal.intersects(later))
+        #expect(abs(separate.x(atRow: 1) - 3) < 0.000001)
+    }
+
     private func sideGroups(for graph: GIGraph) throws -> GICompactSideGroups {
         let branches = try #require(graph.branches as? [GIBranch])
         let ranking = GICompactBranchRanking(branches: branches)

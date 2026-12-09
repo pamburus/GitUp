@@ -20,6 +20,7 @@
 #import <objc/runtime.h>
 
 #import "GIPrivate.h"
+#import <GitUpKit/GitUpKit-Swift.h>
 
 #define __SHIFT_CORNERS__ 0
 
@@ -1065,71 +1066,44 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
 static char _compactEndpointKey;
 static char _compactConnectionSidesKey;
 
-typedef struct {
-  CGPoint start, firstControl, secondControl, end;
-} GICompactCurve;
-
 static CGPoint _CompactGridPoint(GINode* node) {
   return CGPointMake(node.x, node.layer.y);
 }
 
-static GICompactCurve _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
+static GICompactCurve* _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
   NSUInteger last = NSMaxRange(span);
   CGPoint start = _CompactGridPoint(nodes[span.location]);
   CGPoint end = _CompactGridPoint(nodes[last]);
   CGFloat drop = end.y - start.y;
-  CGFloat direction = fabs(end.x - start.x) > kEpsilon ? copysign(1, end.x - start.x) : 0;
   BOOL startSplits = [objc_getAssociatedObject(nodes[span.location], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
   BOOL endSplits = [objc_getAssociatedObject(nodes[last], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
-  CGFloat entrySlope = (!nodes[span.location].dummy &&
-                        ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue]) ? direction : 0;
-  CGFloat exitSlope = (!nodes[last].dummy &&
-                       ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue]) ? direction : 0;
+  BOOL entryDiagonal = (!nodes[span.location].dummy &&
+                        ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue]);
+  BOOL exitDiagonal = (!nodes[last].dummy &&
+                       ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue]);
   // At a 45-degree lane change, diagonal handles are collinear with the
   // endpoints and collapse the curve to a straight stroke. Match adjacent
   // vertical segments so their joins remain smooth through the commit dots.
   if (fabs(fabs(end.x - start.x) - drop) < kEpsilon) {
-    if (!startSplits && span.location && fabs(nodes[span.location - 1].x - start.x) < kEpsilon) entrySlope = 0;
-    if (!endSplits && last + 1 < nodes.count && fabs(nodes[last + 1].x - end.x) < kEpsilon) exitSlope = 0;
+    if (!startSplits && span.location && fabs(nodes[span.location - 1].x - start.x) < kEpsilon) entryDiagonal = NO;
+    if (!endSplits && last + 1 < nodes.count && fabs(nodes[last + 1].x - end.x) < kEpsilon) exitDiagonal = NO;
   }
-  CGFloat entry = drop / 2 / hypot(entrySlope, 1);
-  CGFloat exit = drop / 2 / hypot(exitSlope, 1);
-  return (GICompactCurve){ start, CGPointMake(start.x + entrySlope * entry, start.y + entry),
-                          CGPointMake(end.x - exitSlope * exit, end.y - exit), end };
+  return [[[GICompactCurve alloc] initWithStart:start end:end
+                                 entryDiagonal:entryDiagonal exitDiagonal:exitDiagonal] autorelease];
 }
 
-static CGFloat _CompactCurveX(GICompactCurve curve, CGFloat row) {
-  if (fabs(curve.start.x - curve.end.x) < kEpsilon || row <= curve.start.y) return curve.start.x;
-  if (row >= curve.end.y) return curve.end.x;
-  CGFloat lower = 0, upper = 1;
-  for (NSUInteger iteration = 0; iteration < 18; ++iteration) {
-    CGFloat t = (lower + upper) / 2, u = 1 - t;
-    CGFloat y = u*u*u*curve.start.y + 3*u*u*t*curve.firstControl.y +
-                3*u*t*t*curve.secondControl.y + t*t*t*curve.end.y;
-    if (y < row) lower = t; else upper = t;
-  }
-  CGFloat t = (lower + upper) / 2, u = 1 - t;
-  return u*u*u*curve.start.x + 3*u*u*t*curve.firstControl.x +
-         3*u*t*t*curve.secondControl.x + t*t*t*curve.end.x;
+static CGFloat _CompactCurveX(GICompactCurve* curve, CGFloat row) {
+  return [curve xAtRow:row];
 }
 
-static BOOL _CompactCurvesIntersect(GICompactCurve curve, GICompactCurve other) {
-  if (MAX(curve.start.x, curve.end.x) < MIN(other.start.x, other.end.x) - 0.1 ||
-      MAX(other.start.x, other.end.x) < MIN(curve.start.x, curve.end.x) - 0.1) return NO;
-  CGFloat top = MAX(curve.start.y, other.start.y), bottom = MIN(curve.end.y, other.end.y);
-  CGFloat previous = 0;
-  for (CGFloat row = top; row <= bottom + kEpsilon; row += 0.125) {
-    CGFloat gap = _CompactCurveX(curve, row) - _CompactCurveX(other, row);
-    if (fabs(gap) < 0.1 || (row > top && previous * gap < 0)) return YES;
-    previous = gap;
-  }
-  return NO;
+static BOOL _CompactCurvesIntersect(GICompactCurve* curve, GICompactCurve* other) {
+  return [curve intersects:other];
 }
 
 // A wider bend may relocate a crossing already present in its original edge.
 // Do not force that unavoidable crossing back into a single crowded row.
 static BOOL _CompactExistingCrossing(NSArray<GINode*>* nodes, NSUInteger edge, NSArray<GINode*>* otherNodes) {
-  GICompactCurve original = _CompactCurve(nodes, NSMakeRange(edge - 1, 1));
+  GICompactCurve* original = _CompactCurve(nodes, NSMakeRange(edge - 1, 1));
   NSUInteger lower = 0, upper = otherNodes.count - 1;
   while (lower < upper) {
     NSUInteger middle = (lower + upper) / 2;
@@ -1139,7 +1113,7 @@ static BOOL _CompactExistingCrossing(NSArray<GINode*>* nodes, NSUInteger edge, N
   for (NSUInteger i = first; i + 1 < otherNodes.count && otherNodes[i].layer.y < original.end.y; ++i) {
     if (nodes[edge - 1] == otherNodes[i] || nodes[edge - 1] == otherNodes[i + 1] ||
         nodes[edge] == otherNodes[i] || nodes[edge] == otherNodes[i + 1]) continue;
-    GICompactCurve other = _CompactCurve(otherNodes, NSMakeRange(i, 1));
+    GICompactCurve* other = _CompactCurve(otherNodes, NSMakeRange(i, 1));
     if (_CompactCurvesIntersect(original, other)) return YES;
   }
   return NO;
@@ -1249,7 +1223,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
         nodes[0].commit.parents.count > 1 &&
         [nodes[0].commit.parents containsObject:nodes[mergeEnd].commit] &&
         ![nodes[0].commit.parents.firstObject isEqualToCommit:nodes[mergeEnd].commit]) {
-      GICompactCurve curve = _CompactCurve(nodes, NSMakeRange(0, mergeEnd));
+      GICompactCurve* curve = _CompactCurve(nodes, NSMakeRange(0, mergeEnd));
       CGFloat width = fabs(curve.end.x - curve.start.x), height = curve.end.y - curve.start.y;
       CGFloat direction = curve.end.x >= curve.start.x ? 1 : -1;
       BOOL monotone = direction * (curve.firstControl.x - curve.start.x) >= 0 &&
@@ -1283,8 +1257,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
   void (^indexLine)(GILine*) = ^(GILine* line) {
     NSValue* key = [NSValue valueWithNonretainedObject:line];
     for (NSArray* record in recordsByLine[key]) {
-      GICompactCurve curve;
-      [record[2] getValue:&curve size:sizeof(curve)];
+      GICompactCurve* curve = record[2];
       for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) {
         CGFloat a = _CompactCurveX(curve, row), b = _CompactCurveX(curve, row + 1);
         for (NSInteger column = floor(MIN(a, b) - 0.1); column <= floor(MAX(a, b) + 0.1); ++column) {
@@ -1294,8 +1267,8 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
     }
     NSMutableArray<NSArray*>* records = [NSMutableArray array];
     for (NSValue* value in _CompactSpans(line, plans[key])) {
-      GICompactCurve curve = _CompactCurve(line.nodes, value.rangeValue);
-      NSArray* record = @[ line, value, [NSValue valueWithBytes:&curve objCType:@encode(GICompactCurve)] ];
+      GICompactCurve* curve = _CompactCurve(line.nodes, value.rangeValue);
+      NSArray* record = @[ line, value, curve ];
       [records addObject:record];
       for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) {
         if (!rows[@(row)]) rows[@(row)] = [NSMutableDictionary dictionary];
@@ -1330,7 +1303,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
             NSRange proposed = arrivals[endValue].rangeValue;
             NSUInteger first = proposed.location, end = NSMaxRange(proposed);
             BOOL departure = endValue.unsignedIntegerValue == first + 1;
-            GICompactCurve curve = _CompactCurve(line.nodes, NSMakeRange(first, end - first));
+            GICompactCurve* curve = _CompactCurve(line.nodes, NSMakeRange(first, end - first));
             // Records describe segments by identity. NSArray hashes collide for
             // equal-length records, making a value-based set quadratic here.
             NSHashTable<NSArray*>* neighbours = [NSHashTable hashTableWithOptions:(NSPointerFunctionsOptions)(NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality)];
@@ -1360,8 +1333,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
               // Connections can converge at a shared commit without a collision.
               if (line.nodes[first] == otherLine.nodes[otherSpan.location] || line.nodes[first] == otherLine.nodes[NSMaxRange(otherSpan)] ||
                   line.nodes[end] == otherLine.nodes[otherSpan.location] || line.nodes[end] == otherLine.nodes[NSMaxRange(otherSpan)]) continue;
-              GICompactCurve other;
-              [record[2] getValue:&other size:sizeof(other)];
+              GICompactCurve* other = record[2];
               if (_CompactCurvesIntersect(curve, other)) {
                 id crossedBranch = otherLine.branch ?: (id)otherLine;
                 NSString* crossingKey = [NSString stringWithFormat:@"%p-%lu-%p", line, (unsigned long)endValue.unsignedIntegerValue, crossedBranch];
@@ -1450,7 +1422,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
     }
     BOOL dashed = (line.virtual && prefix) || mergePrefix;
     // Use the same geometry for clearance planning and actual rendering.
-    GICompactCurve curve = _CompactCurve(nodes, span);
+    GICompactCurve* curve = _CompactCurve(nodes, span);
     CGContextBeginPath(context);
     CGContextMoveToPoint(context, start.x, start.y);
     CGContextAddCurveToPoint(context, CONVERT_X(curve.firstControl.x), CONVERT_Y(_graph.size.height - curve.firstControl.y),
