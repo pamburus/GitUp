@@ -724,46 +724,20 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     NSValue* siblingRoom = satelliteAnchor ? [GICompactPathAnalysis siblingRoomIn:path tipNode:tipNode satelliteAnchors:satelliteAnchors] : nil;
     BOOL needsSideRoom = siblingRoom != nil;
     NSRange sideRoomRange = siblingRoom ? siblingRoom.rangeValue : NSMakeRange(0, 0);
-    CGFloat preferred = line.x;
-    CGFloat lower = 0;
-    CGFloat upper = CGFLOAT_MAX;
-    BOOL spinOff = NO;
-    CGFloat sourceLane = 0;
+    GICompactLanePreference* preference;
     if (satelliteAnchor) {
       CGFloat trunkLane = [owners[@(satelliteAnchor.autoIncrementID)] doubleValue];
-      sourceLane = satelliteAttachment.x;
-      preferred = sourceLane;
-      spinOff = YES;
-      if (!ancestorFan) {
-        if (_CompactCoordinatesEqual(trunkLane, trunkOrigin)) {
-          upper = trunkLane - 1;
-        } else {
-          lower = trunkLane + 1;
-        }
-      } else {
-        // Ancestor prefixes form an ordered fan on the left of their trunk.
-        // Alternating sides here would interleave older and newer tips.
-        upper = sourceLane - 1;
-        if (projectedLabelPadding) {
-          lower = 1;
-        }
-      }
-      // A remote merge connecting two trunks belongs in their short merge
-      // corridor, not among ordinary open topics on the outside.
       NSNumber* incoming = [GICompactPathAnalysis incomingLaneIn:path owners:owners sourceLane:trunkLane];
-      if (incoming) {
-        spinOff = NO;
-        sourceLane = trunkLane;
-        preferred = floor((trunkLane + incoming.doubleValue) / 2);
-        lower = MIN(trunkLane, incoming.doubleValue) + 1;
-        upper = MAX(trunkLane, incoming.doubleValue) - 1;
-      }
+      preference = [[GICompactLanePreference alloc] initWithSatelliteSourceLane:satelliteAttachment.x
+                                                                     trunkLane:trunkLane
+                                                                   trunkOrigin:trunkOrigin
+                                                                   ancestorFan:ancestorFan
+                                                         projectedLabelPadding:projectedLabelPadding
+                                                                  incomingLane:incoming];
     } else if (!line.branchMainLine) {
       GINode* child = line.nodes.firstObject;
       NSNumber* sourceOwner = owners[@(child.commit.autoIncrementID)];
       CGFloat source = sourceOwner ? sourceOwner.doubleValue : child.x;
-      sourceLane = source;
-      preferred = source + 1;
       // Preparation commits stay with the integration path that contains them.
       NSNumber* incoming = [GICompactPathAnalysis incomingLaneIn:path owners:owners sourceLane:source];
       if (!incoming && sourceOwner) {
@@ -775,21 +749,15 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
           incoming = ancestorOwner;
         }
       }
-      if (incoming) {
-        preferred = (source + incoming.doubleValue) / 2;
-        preferred = floor(preferred);
-        lower = MIN(source, incoming.doubleValue) + 1;
-        upper = MAX(source, incoming.doubleValue) - 1;
-      } else if (!sourceOwner) {
-        // A connector continuing an integration path is not an independent feature.
-        preferred = source + 1;
-        lower = 0;
-      } else {
-        spinOff = YES;
-        // Search left and right at equal distance from the owning trunk.
-        preferred = source;
-      }
+      preference = [[GICompactLanePreference alloc] initWithSourceLane:source owned:sourceOwner != nil incomingLane:incoming];
+    } else {
+      preference = [[GICompactLanePreference alloc] initWithInitialLane:line.x];
     }
+    CGFloat preferred = preference.preferredLane;
+    CGFloat lower = preference.lowerBound;
+    CGFloat upper = preference.upperBound;
+    BOOL spinOff = preference.spinOff;
+    CGFloat sourceLane = preference.sourceLane;
     CGFloat lane = preferred;
     NSRange range = NSMakeRange(start, end - start + 1);
     if (spinOff) {
