@@ -15,6 +15,62 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift reservations accumulate rows without copying shared tables")
+    func swiftReservationsAccumulateRows() throws {
+        let reservations = GICompactLaneReservations()
+        let table = reservations.occupied
+        reservations.reserve(lane: 0, row: 2)
+        reservations.reserve(lane: 0, row: 4)
+        reservations.reserve(lane: 0, row: 2)
+        let rows = try #require(table[0] as? NSIndexSet)
+        #expect(rows == NSIndexSet(indexSet: IndexSet([2, 4])))
+        #expect(table === reservations.occupied)
+        reservations.reserve(lane: 0.5, row: 3)
+        #expect((table[0.5] as? NSIndexSet)?.contains(3) == true)
+        #expect(table.count == 2)
+    }
+
+    @Test("Swift reservations extend only an already occupied lane")
+    func swiftReservationsExtendExistingLane() throws {
+        let reservations = GICompactLaneReservations()
+        reservations.extendExistingLane(3, range: NSRange(location: 5, length: 3))
+        #expect(reservations.occupied.count == 0)
+        reservations.reserve(lane: 3, row: 1)
+        reservations.extendExistingLane(3, range: NSRange(location: 5, length: 3))
+        let rows = try #require(reservations.occupied[3] as? NSIndexSet)
+        #expect(rows.contains(1))
+        #expect(rows.contains(in: NSRange(location: 5, length: 3)))
+        #expect(!rows.contains(4))
+        #expect(!rows.contains(8))
+    }
+
+    @Test("Swift crossing reservations exclude endpoint lanes and include endpoint rows", arguments: [false, true])
+    func swiftReservationsPreserveCrossingBounds(reverse: Bool) throws {
+        let reservations = GICompactLaneReservations()
+        let table = reservations.crossings
+        reservations.reserveCrossing(fromLane: reverse ? 4 : 0, fromRow: 5, toLane: reverse ? 0 : 4, toRow: 8)
+        #expect(table.count == 3)
+        #expect(table[0] == nil && table[4] == nil)
+        for column in 1...3 {
+            let rows = try #require(table[column] as? NSIndexSet)
+            #expect(rows == NSIndexSet(indexesIn: NSRange(location: 5, length: 4)))
+        }
+        reservations.reserveCrossing(fromLane: 0, fromRow: 10, toLane: 2, toRow: 10)
+        #expect((table[1] as? NSIndexSet)?.contains(10) == true)
+        #expect(table === reservations.crossings)
+    }
+
+    @Test("Swift crossing reservations preserve fractional lane boundaries")
+    func swiftReservationsHandleFractionalLanes() throws {
+        let reservations = GICompactLaneReservations()
+        reservations.reserveCrossing(fromLane: -0.5, fromRow: 0, toLane: 1.5, toRow: 2)
+        #expect(reservations.crossings.count == 2)
+        #expect((reservations.crossings[0] as? NSIndexSet)?.count == 3)
+        #expect((reservations.crossings[1] as? NSIndexSet)?.count == 3)
+        reservations.reserveCrossing(fromLane: 7, fromRow: 3, toLane: 7, toRow: 8)
+        #expect(reservations.crossings.count == 2)
+    }
+
     private func laneSearch(_ preference: GICompactLanePreference, fan: Bool = false, trunks: UInt = 0, origin: CGFloat = 5, spacing: UInt = 4) -> GICompactLaneSearch {
         GICompactLaneSearch(preference: preference, ancestorFan: fan, trunkOrigin: origin, trunkCount: trunks, spacing: spacing)
     }
