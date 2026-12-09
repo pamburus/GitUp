@@ -612,8 +612,9 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   NSDictionary<NSNumber*, GIBranch*>* owningBranches = ownership.owningBranches;
   NSArray<GIBranch*>* displayBranches = ownership.displayBranches;
   NSMutableDictionary<NSNumber*, NSNumber*>* owners = [NSMutableDictionary dictionary];
-  NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* occupied = [NSMutableDictionary dictionary];
-  NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* crossings = [NSMutableDictionary dictionary];
+  GICompactLaneReservations* reservations = [[GICompactLaneReservations alloc] init];
+  NSDictionary* occupied = reservations.occupied;
+  NSDictionary* crossings = reservations.crossings;
   GICompactTipClassification* tipClassification = [[GICompactTipClassification alloc] initWithRankedBranches:rankedBranches owningBranches:owningBranches];
   NSUInteger projectedTipCount = tipClassification.projectedTipCount;
   NSDictionary<NSNumber*, GCHistoryCommit*>* projectedTipAnchors = tipClassification.projectedTipAnchors;
@@ -629,20 +630,11 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   for (NSNumber* key in owningBranches) {
     owners[key] = @(owningBranches[key].mainLine.x);
   }
-  void (^reserve)(CGFloat, NSUInteger) = ^(CGFloat lane, NSUInteger layer) {
-    NSNumber* key = @(lane);
-    NSMutableIndexSet* rows = occupied[key];
-    if (!rows) {
-      rows = [NSMutableIndexSet indexSet];
-      occupied[key] = rows;
-    }
-    [rows addIndex:layer];
-  };
   for (GINode* node in _nodes) {
     NSNumber* owner = owners[@(node.commit.autoIncrementID)];
     if (!node.dummy && owner) {
       node.x = owner.doubleValue;
-      reserve(node.x, node.layer.index);
+      [reservations reserveWithLane:node.x row:node.layer.index];
     }
   }
 
@@ -653,7 +645,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     if (![multilineTipCommits containsObject:key] || projectedTipAnchors[key] || ![branches containsObject:branch]) {
       continue;
     }
-    reserve(branch.mainLine.x - 1, branch.tipNode.layer.index);
+    [reservations reserveWithLane:branch.mainLine.x - 1 row:branch.tipNode.layer.index];
     [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
   }
 
@@ -677,7 +669,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
           lane = node.x;
         } else if (node.primaryLine == line) {
           node.x = lane;
-          reserve(lane, node.layer.index);
+          [reservations reserveWithLane:lane row:node.layer.index];
         }
       }
       [positionedLines addObject:line];
@@ -708,7 +700,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       if (reachedTrunk) {
         if (node.dummy && (node.primaryLine == line)) {
           node.x = sharedLane;
-          reserve(sharedLane, node.layer.index);
+          [reservations reserveWithLane:sharedLane row:node.layer.index];
         }
         continue;
       }
@@ -783,26 +775,19 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     [positionedLines addObject:line];
     for (GINode* node in path) {
       node.x = lane;
-      reserve(lane, node.layer.index);
+      [reservations reserveWithLane:lane row:node.layer.index];
     }
     if (!line.branchMainLine || satelliteAnchor) {
-      [occupied[@(lane)] addIndexesInRange:range];
+      [reservations extendExistingLane:lane range:range];
     }
     if (projectedLabelPadding) {
-      reserve(lane - 1, tipNode.layer.index);
+      [reservations reserveWithLane:lane - 1 row:tipNode.layer.index];
       [titlePaddingColumns addObject:@(lane - 1)];
     }
     for (NSUInteger i = 1; i < line.nodes.count; ++i) {
       GINode* child = line.nodes[i - 1];
       GINode* parent = line.nodes[i];
-      for (CGFloat crossed = floor(MIN(child.x, parent.x)) + 1; crossed < MAX(child.x, parent.x); ++crossed) {
-        NSMutableIndexSet* rows = crossings[@(crossed)];
-        if (!rows) {
-          rows = [NSMutableIndexSet indexSet];
-          crossings[@(crossed)] = rows;
-        }
-        [rows addIndexesInRange:NSMakeRange(child.layer.index, parent.layer.index - child.layer.index + 1)];
-      }
+      [reservations reserveCrossingFromLane:child.x fromRow:child.layer.index toLane:parent.x toRow:parent.layer.index];
     }
   }
   // Reserve a fresh column when a pure merge connector was pushed outside
