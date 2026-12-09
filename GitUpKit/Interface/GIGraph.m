@@ -674,10 +674,7 @@
   // its endpoints by full-height lane occupancy. Inserting a column preserves
   // every existing lane's order and makes room without retrying trunk spacing.
   void (^insertColumn)(CGFloat) = ^(CGFloat insertion) {
-    NSMutableSet<NSNumber*>* columns = [NSMutableSet set];
-    for (GINode* node in _nodes) [columns addObject:@(node.x)];
-    for (GILine* line in _lines) [columns addObject:@(line.x)];
-    GICompactColumnInsertion* mapping = [[GICompactColumnInsertion alloc] initWithInsertion:insertion columns:columns paddingColumns:titlePaddingColumns];
+    GICompactColumnInsertion* mapping = [[GICompactColumnInsertion alloc] initWithInsertion:insertion nodes:_nodes lines:_lines paddingColumns:titlePaddingColumns];
     NSDictionary<NSNumber*, NSNumber*>* shiftedColumns = mapping.columns;
     for (GINode* node in _nodes) node.x = shiftedColumns[@(node.x)].doubleValue;
     for (GILine* line in _lines) line.x = shiftedColumns[@(line.x)].doubleValue;
@@ -728,11 +725,7 @@
   // Fixed trunk spacing is an allocation aid, not permanent blank space.
   // Remove globally empty columns with an order-preserving mapping, retaining
   // the explicit padding needed by multiline reference labels.
-  NSMutableSet<NSNumber*>* nodeColumns = [NSMutableSet set];
-  for (GINode* node in _nodes) {
-    [nodeColumns addObject:@(node.x)];
-  }
-  GICompactColumnMapping* columnMapping = [[GICompactColumnMapping alloc] initWithNodeColumns:nodeColumns paddingColumns:titlePaddingColumns];
+  GICompactColumnMapping* columnMapping = [[GICompactColumnMapping alloc] initWithNodes:_nodes paddingColumns:titlePaddingColumns];
   NSDictionary<NSNumber*, NSNumber*>* compactColumns = columnMapping.columns;
   for (GINode* node in _nodes) {
     node.x = compactColumns[@(node.x)].doubleValue;

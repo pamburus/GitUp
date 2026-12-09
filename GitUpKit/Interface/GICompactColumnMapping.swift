@@ -5,6 +5,10 @@ import Foundation
 public final class GICompactColumnMapping: NSObject {
     @objc public let columns: [NSNumber: NSNumber]
 
+    @objc public convenience init(nodes: [GINode], paddingColumns: Set<NSNumber>) {
+        self.init(nodeColumns: Set(nodes.lazy.map { NSNumber(value: Double($0.x)) }), paddingColumns: paddingColumns)
+    }
+
     @objc public init(nodeColumns: Set<NSNumber>, paddingColumns: Set<NSNumber>) {
         let ordered = paddingColumns.union(nodeColumns).sorted {
             $0.compare($1) == .orderedAscending
@@ -26,6 +30,12 @@ public final class GICompactColumnMapping: NSObject {
 public final class GICompactColumnInsertion: NSObject {
     @objc public let columns: [NSNumber: NSNumber]
     @objc public let paddingColumns: Set<NSNumber>
+
+    @objc public convenience init(insertion: CGFloat, nodes: [GINode], lines: [GILine], paddingColumns: Set<NSNumber>) {
+        let columns = Set(nodes.lazy.map { NSNumber(value: Double($0.x)) })
+            .union(lines.lazy.map { NSNumber(value: Double($0.x)) })
+        self.init(insertion: insertion, columns: columns, paddingColumns: paddingColumns)
+    }
 
     @objc public init(insertion: CGFloat, columns: Set<NSNumber>, paddingColumns: Set<NSNumber>) {
         var mapping: [NSNumber: NSNumber] = [:]
