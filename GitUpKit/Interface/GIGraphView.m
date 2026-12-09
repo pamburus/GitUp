@@ -212,7 +212,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
     for (GINode* node in _graph.nodes) {
       leftmost = MIN(leftmost, node.x);
     }
-    _horizontalInset = 24 - (leftmost == CGFLOAT_MAX ? 0 : leftmost * kSpacingX);
+    _horizontalInset = 24 - (_graph.nodes.count ? leftmost * kSpacingX : 0);
     [self _updateCompactSpans];
     CGSize titleSize = _CompactTitleSize(_graph);
     titleSpacing = titleSize.height + 12;
@@ -1099,7 +1099,7 @@ static GICompactCurve _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
 }
 
 static CGFloat _CompactCurveX(GICompactCurve curve, CGFloat row) {
-  if (curve.start.x == curve.end.x || row <= curve.start.y) return curve.start.x;
+  if (fabs(curve.start.x - curve.end.x) < kEpsilon || row <= curve.start.y) return curve.start.x;
   if (row >= curve.end.y) return curve.end.x;
   CGFloat lower = 0, upper = 1;
   for (NSUInteger iteration = 0; iteration < 18; ++iteration) {
@@ -1213,7 +1213,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
       CGFloat width = fabs(nodes[end].x - waiting.x);
       if (!waiting.dummy || width <= 1) continue;
       NSUInteger first = end - 1;
-      while (first && nodes[first - 1].dummy && nodes[first - 1].x == waiting.x &&
+      while (first && nodes[first - 1].dummy && fabs(nodes[first - 1].x - waiting.x) < kEpsilon &&
              nodes[end].layer.y - nodes[first - 1].layer.y <= ceil(width)) --first;
       if (first + 1 < end) arrivals[@(end)] = [NSValue valueWithRange:NSMakeRange(first, end - first)];
     }
@@ -1222,16 +1222,17 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
       CGFloat width = fabs(waiting.x - nodes[first].x);
       if (nodes[first].dummy || !waiting.dummy || width <= 1) continue;
       NSUInteger runEnd = first + 1;
-      while (runEnd + 1 < nodes.count && nodes[runEnd].dummy && nodes[runEnd].x == waiting.x) ++runEnd;
+      while (runEnd + 1 < nodes.count && nodes[runEnd].dummy && fabs(nodes[runEnd].x - waiting.x) < kEpsilon) ++runEnd;
       NSUInteger last = first + 1;
-      while (last + 1 <= runEnd && nodes[last + 1].x == waiting.x &&
+      while (last + 1 <= runEnd && fabs(nodes[last + 1].x - waiting.x) < kEpsilon &&
              nodes[last + 1].layer.y - nodes[first].layer.y <= ceil(width)) ++last;
       NSValue* arrival = arrivals[@(runEnd)];
       if (arrival && arrival.rangeValue.location < last) {
         // If both bends compete for a short waiting track, share its height
         // in proportion to their horizontal spans, without overlapping them.
         CGFloat otherWidth = fabs(nodes[runEnd].x - waiting.x);
-        NSUInteger split = first + (NSUInteger)floor((runEnd - first) * width / (width + otherWidth));
+        CGFloat splitOffset = floor((runEnd - first) * width / (width + otherWidth));
+        NSUInteger split = first + (NSUInteger)splitOffset;
         split = MAX(first + 1, MIN(runEnd - 1, split));
         last = MIN(last, split);
         NSUInteger arrivalStart = MAX(arrival.rangeValue.location, split);
@@ -1320,7 +1321,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
             GICompactCurve curve = _CompactCurve(line.nodes, NSMakeRange(first, end - first));
             // Records describe segments by identity. NSArray hashes collide for
             // equal-length records, making a value-based set quadratic here.
-            NSHashTable<NSArray*>* neighbours = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+            NSHashTable<NSArray*>* neighbours = [NSHashTable hashTableWithOptions:(NSPointerFunctionsOptions)(NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality)];
             // Query only cells swept by this curve, rather than every segment
             // sharing its vertical span (thousands in a repository with many refs).
             for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) {
@@ -1556,7 +1557,7 @@ static CGSize _CompactTitleSize(GIGraph* graph) {
       CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, title.length), path, NULL);
       CFArrayRef lines = CTFrameGetLines(frame);
       for (CFIndex i = 0; i < CFArrayGetCount(lines); ++i) {
-        CTLineRef line = CFArrayGetValueAtIndex(lines, i);
+        CTLineRef line = (CTLineRef)CFArrayGetValueAtIndex(lines, i);
         CGPoint origin;
         CTFrameGetLineOrigins(frame, CFRangeMake(i, 1), &origin);
         origin.x += kTitleOffsetX + origin.y;
