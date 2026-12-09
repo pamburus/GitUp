@@ -623,8 +623,7 @@
                                                          projectedLabelPadding:projectedLabelPadding
                                                                   incomingLane:incoming];
     } else if (!line.branchMainLine) {
-      GINode* child = line.nodes.firstObject;
-      preference = [[GICompactLanePreference alloc] initWithSidePath:line path:path owners:owners childLane:child.x];
+      preference = [[GICompactLanePreference alloc] initWithSidePath:line path:path owners:owners];
     } else {
       preference = [[GICompactLanePreference alloc] initWithInitialLane:line.x];
     }
@@ -703,9 +702,7 @@
   GICompactTrunkCorridor* localCorridor = [[GICompactTrunkCorridor alloc] initWithLanes:localTrunkLanes];
   for (GILine* line in _lines) {
     NSArray<GINode*>* nodes = line.nodes;
-    NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:nodes.count];
-    for (GINode* node in nodes) [columns addObject:@(node.x)];
-    NSNumber* connectorEnd = [GICompactPathAnalysis mergeConnectorEndIn:line owners:owners columns:columns];
+    NSNumber* connectorEnd = [GICompactPathAnalysis mergeConnectorEndIn:line owners:owners];
     if (!connectorEnd) continue;
     NSUInteger connectionEnd = connectorEnd.unsignedIntegerValue;
     GINode* source = nodes.firstObject;
@@ -731,7 +728,7 @@
   // when necessary instead of crossing unrelated branches to reach an outer lane.
   for (GIBranch* branch in rankedBranches) {
     NSArray<GINode*>* nodes = branch.mainLine.nodes;
-    NSNumber* prefixInsertion = [GICompactPathAnalysis remotePrefixInsertionFor:branch sourceLane:nodes.firstObject.x attachmentLane:nodes.lastObject.x owners:owners];
+    NSNumber* prefixInsertion = [GICompactPathAnalysis remotePrefixInsertionFor:branch owners:owners];
     if (!prefixInsertion) continue;
     CGFloat insertion = prefixInsertion.doubleValue;
     insertColumn(insertion);

@@ -281,18 +281,19 @@ struct GraphLayoutTests {
             let sourceCommit = try #require(source.commit)
             let attachmentCommit = try #require(attachment.commit)
             let owners: [NSNumber: NSNumber] = [NSNumber(value: sourceCommit.autoIncrementID): 5, NSNumber(value: attachmentCommit.autoIncrementID): NSNumber(value: 5 + offset)]
-            let preference = GICompactLanePreference(sidePath: line, path: [], owners: owners, childLane: 99)
+            source.setValue(99.0, forKey: "x")
+            let preference = GICompactLanePreference(sidePath: line, path: [], owners: owners)
             #expect(preference.sourceLane == 5)
             #expect(preference.spinOff == (abs(offset) < 0.000001))
             if abs(offset) >= 0.000001 {
                 #expect(abs(Double(preference.preferredLane) - floor((10 + offset) / 2)) < 0.000001)
             }
-            let unowned = GICompactLanePreference(sidePath: line, path: [], owners: [NSNumber(value: attachmentCommit.autoIncrementID): 1], childLane: 99)
+            let unowned = GICompactLanePreference(sidePath: line, path: [], owners: [NSNumber(value: attachmentCommit.autoIncrementID): 1])
             #expect(unowned.sourceLane == 99 && unowned.preferredLane == 100 && !unowned.spinOff)
             let sideCommit = try #require(side.commit)
             var incomingOwners = owners
             incomingOwners[NSNumber(value: sideCommit.autoIncrementID)] = 9
-            let incoming = GICompactLanePreference(sidePath: line, path: [source], owners: incomingOwners, childLane: 99)
+            let incoming = GICompactLanePreference(sidePath: line, path: [source], owners: incomingOwners)
             #expect(incoming.preferredLane == 7 && !incoming.spinOff)
         }
     }
@@ -506,14 +507,14 @@ struct GraphLayoutTests {
             let destinationCommit = try #require(destination.commit)
             let sourceKey = NSNumber(value: sourceCommit.autoIncrementID)
             let destinationKey = NSNumber(value: destinationCommit.autoIncrementID)
-            var columns = Array(repeating: NSNumber(value: 6 * direction), count: nodes.count)
-            columns[0] = 0
-            columns[end] = NSNumber(value: 4 * direction)
-            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0], columns: columns) == NSNumber(value: end))
-            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [:], columns: columns) == nil)
-            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0, sourceKey: 0], columns: columns) == nil)
-            for index in 1..<end { columns[index] = NSNumber(value: 2 * direction) }
-            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0], columns: columns) == nil)
+            for node in nodes { node.setValue(6 * direction, forKey: "x") }
+            nodes[0].setValue(0.0, forKey: "x")
+            nodes[end].setValue(4 * direction, forKey: "x")
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0]) == NSNumber(value: end))
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [:]) == nil)
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0, sourceKey: 0]) == nil)
+            for index in 1..<end { nodes[index].setValue(2 * direction, forKey: "x") }
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0]) == nil)
         }
     }
 
@@ -618,12 +619,14 @@ struct GraphLayoutTests {
             let first = try #require(nodes.first)
             let attachment = try #require(nodes.last)
             #expect(first.isDummy && !attachment.isDummy)
+            first.setValue(10 + distance, forKey: "x")
+            attachment.setValue(10.0, forKey: "x")
             let expected: NSNumber? = abs(distance) > 2 ? 10 : nil
-            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: branch, sourceLane: 10 + distance, attachmentLane: 10, owners: [:]) == expected)
+            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: branch, owners: [:]) == expected)
             let commit = try #require(first.commit)
-            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: branch, sourceLane: 10 + distance, attachmentLane: 10, owners: [NSNumber(value: commit.autoIncrementID): 0]) == nil)
+            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: branch, owners: [NSNumber(value: commit.autoIncrementID): 0]) == nil)
             let local = try #require(branches.first { ($0.tipNode?.commit?.localBranches?.count ?? 0) > 0 })
-            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: local, sourceLane: 0, attachmentLane: 10, owners: [:]) == nil)
+            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: local, owners: [:]) == nil)
         }
     }
 

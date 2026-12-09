@@ -55,10 +55,10 @@ public final class GICompactLanePreference: NSObject {
 
     /// Preparation commits follow the integration path containing them. When
     /// no merge supplies an incoming lane, an owned path can use its far trunk.
-    @objc public convenience init(sidePath line: GILine, path: [GINode], owners: [NSNumber: NSNumber], childLane: CGFloat) {
+    @objc public convenience init(sidePath line: GILine, path: [GINode], owners: [NSNumber: NSNumber]) {
         let nodes = line.nodes as? [GINode] ?? []
         let sourceOwner = nodes.first?.commit.flatMap { owners[NSNumber(value: $0.autoIncrementID)] }
-        let source = sourceOwner.map { CGFloat($0.doubleValue) } ?? childLane
+        let source = sourceOwner.map { CGFloat($0.doubleValue) } ?? nodes.first?.x ?? 0
         var incoming = GICompactPathAnalysis.incomingLane(in: path, owners: owners, sourceLane: source)
         if incoming == nil, sourceOwner != nil,
            let ancestor = nodes.last?.commit,

@@ -66,11 +66,9 @@ public final class GICompactPathAnalysis: NSObject {
     /// waiting lane was pushed outside its endpoints by occupied columns.
     @objc public static func mergeConnectorEnd(
         in line: GILine,
-        owners: [NSNumber: NSNumber],
-        columns: [NSNumber]
+        owners: [NSNumber: NSNumber]
     ) -> NSNumber? {
-        guard let nodes = line.nodes as? [GINode], nodes.count == columns.count,
-              let source = nodes.first, !line.isBranchMainLine, !source.isDummy,
+        guard let nodes = line.nodes as? [GINode], let source = nodes.first, !line.isBranchMainLine, !source.isDummy,
               let sourceCommit = source.commit else { return nil }
         var end = 1
         while end < nodes.count && nodes[end].isDummy { end += 1 }
@@ -81,13 +79,13 @@ public final class GICompactPathAnalysis: NSObject {
         let parents = sourceCommit.parents as? [GCHistoryCommit] ?? []
         guard parents.contains(where: { $0.isEqual(to: destinationCommit) }),
               parents.first?.isEqual(to: destinationCommit) != true else { return nil }
-        let lower = min(columns[0].doubleValue, columns[end].doubleValue)
-        let upper = max(columns[0].doubleValue, columns[end].doubleValue)
+        let lower = min(nodes[0].x, nodes[end].x)
+        let upper = max(nodes[0].x, nodes[end].x)
         guard !(upper <= lower) else { return nil }
         var outside = false
         for index in 1..<end {
             guard nodes[index].isDummy, nodes[index].primaryLine === line else { return nil }
-            let lane = columns[index].doubleValue
+            let lane = nodes[index].x
             outside = outside || lane < lower || lane > upper
         }
         return outside ? NSNumber(value: end) : nil
@@ -159,8 +157,6 @@ public final class GICompactPathAnalysis: NSObject {
     /// its real attachment when the allocated lane is more than two cells away.
     @objc public static func remotePrefixInsertion(
         for branch: GIBranch,
-        sourceLane: CGFloat,
-        attachmentLane: CGFloat,
         owners: [NSNumber: NSNumber]
     ) -> NSNumber? {
         guard let nodes = branch.mainLine.nodes as? [GINode],
@@ -169,11 +165,11 @@ public final class GICompactPathAnalysis: NSObject {
               (branch.tipNode?.commit?.localBranches?.count ?? 0) == 0,
               let commit = first.commit,
               owners[NSNumber(value: commit.autoIncrementID)] == nil,
-              !(abs(sourceLane - attachmentLane) <= 2) else { return nil }
+              !(abs(first.x - attachment.x) <= 2) else { return nil }
         for node in nodes.dropLast() {
             guard node.isDummy, node.primaryLine === branch.mainLine else { return nil }
         }
-        return NSNumber(value: Double(attachmentLane))
+        return NSNumber(value: Double(attachment.x))
     }
 
     /// Returns the first secondary-parent lane outside the source trunk.
