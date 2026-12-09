@@ -107,15 +107,15 @@ struct GraphLayoutTests {
         }
     }
 
-    @Test("A spin-off avoids crossing an overlapping integration")
-    func spinOffAvoidsIntegration() throws {
+    @Test("A spin-off gets the adjacent lane before an overlapping integration")
+    func spinOffHasPriorityOverIntegration() throws {
         let notation = "r0 - s1(r0) - s2 - s3 - s4 - s5 - s6 - s7 - s8<stable>\nd0(r0)\nf0(d0) - f1\nm1(d0,s2)\nd1(d0,m1)\nd2(d1,f1)<develop>"
         try withGraph(notation) { graph, history in
             let feature = try x("f1", graph, history)
             let develop = try x("d2", graph, history)
             let merge = try x("m1", graph, history)
-            #expect(feature == develop + 1)
-            #expect(merge < develop)
+            #expect(feature == develop - 1)
+            #expect(merge < feature)
         }
     }
 
@@ -645,6 +645,83 @@ struct GraphLayoutTests {
             let topic = try x("f1", graph, history)
             let trunk = try x("a8", graph, history)
             #expect(master < topic && topic < trunk)
+        }
+    }
+
+    @Test("Compact view reserves room for full long titles and uses a small left margin")
+    func compactViewFitsLongTitles() throws {
+        let name = "feature/" + String(repeating: "long-description-", count: 6)
+        try withGraph("r0 - a1(r0)<\(name)>", virtual: true) { graph, history in
+            let view = GIGraphView(frame: .zero)
+            view.graph = graph
+            let commit = try #require(history.mockCommit(withName: "a1"))
+            let node = try #require(graph.node(for: commit))
+            let point = view.position(for: node)
+            #expect(point.x <= 30)
+            #expect(view.frame.height - point.y > 350)
+            let textWidth = (name as NSString).size(withAttributes: [.font: NSFont.boldSystemFont(ofSize: 13)]).width
+            #expect(view.frame.width >= point.x + textWidth / sqrt(2))
+        }
+    }
+
+    @Test("Cubic handles scale with vertical span", arguments: [1, 2, 4])
+    func directConnectionUsesContinuousBezier(span: Int) throws {
+        try withGraph("r0 - a1(r0)<main>") { graph, history in
+            let child = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            child.setValue(1.0, forKey: "x")
+            parent.setValue(11.0, forKey: "x")
+            child.layer.setValue(-Double(span - 1), forKey: "y")
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let start = view.position(for: child)
+            let end = view.position(for: parent)
+            // Quarter point of a cubic whose handles are half its vertical span.
+            let point = NSPoint(x: start.x + (end.x - start.x) * 0.15625, y: start.y - (start.y - end.y) * 0.296875)
+            let sx = Double(bitmap.pixelsWide) / view.bounds.width
+            let sy = Double(bitmap.pixelsHigh) / view.bounds.height
+            let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
+            let expected = try #require((child.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            #expect(abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent) < 0.15)
+        }
+    }
+
+    @Test("Overlapping wide connections keep continuous curves")
+    func crowdedWideConnectionsStayCurved() throws {
+        try withGraph("r0 - a1(r0)<main>\ns0 - b1(s0)<topic>") { graph, history in
+            func node(_ name: String) throws -> GINode {
+                try #require(graph.node(for: history.mockCommit(withName: name)))
+            }
+            let child = try node("a1")
+            let parent = try node("r0")
+            child.setValue(1.0, forKey: "x")
+            parent.setValue(11.0, forKey: "x")
+            try node("b1").setValue(6.0, forKey: "x")
+            try node("s0").setValue(12.0, forKey: "x")
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let start = view.position(for: child)
+            let point = NSPoint(x: start.x + 300 * 0.15625, y: start.y - 30 * 0.296875)
+            let sx = Double(bitmap.pixelsWide) / view.bounds.width
+            let sy = Double(bitmap.pixelsHigh) / view.bounds.height
+            let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
+            let expected = try #require((child.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            #expect(abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent) < 0.15)
+        }
+    }
+
+    @Test("A shared-history side path stays between its source and destination trunks")
+    func sharedHistorySidePathUsesCorridor() throws {
+        let notation = "r0 - d0(r0) - d1 - d2 - d3 - d4 - d5 - d6 - d7 - d8 - d9 - d10 - d11 - d12<develop>\ns0(r0) - s1 - s2 - s3 - s4 - s5 - s6 - s7 - s8\nf0(r0) - f1\ng0(s0) - g1\nh0(s0) - h1\nj0(s0) - j1\ns9(s8,g1,h1,j1,f1)<stable>"
+        try withGraph(notation) { graph, history in
+            let develop = try x("d12", graph, history)
+            let stable = try x("s9", graph, history)
+            let feature = try x("f1", graph, history)
+            #expect(develop < feature && feature < stable)
         }
     }
 

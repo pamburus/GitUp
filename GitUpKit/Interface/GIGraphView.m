@@ -72,7 +72,7 @@
 
 #define kScrollingInset kSpacingY
 
-#define CONVERT_X(x) (kSpacingX + (x) * kSpacingX)
+#define CONVERT_X(x) (_horizontalInset + (x) * kSpacingX)
 #define CONVERT_Y(y) (kSpacingY + (y) * kSpacingY)
 #define SQUARE(x) ((x) * (x))
 #define SELECTED_NODE_BOUNDS(x, y) NSMakeRect(x - kSpacingX / 2, y - (kSelectedLabelMaxHeight / 2) - kSelectedBorderWidth, kSelectedLabelMaxWidth + kSpacingX / 2 + 40, kSelectedLabelMaxHeight + (kSelectedBorderWidth * 2))
@@ -86,15 +86,20 @@
 - (void)_scrollToRight;
 @end
 
+static CGSize _CompactTitleSize(GIGraph* graph);
+
 static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 
 @implementation GIGraphView {
   NSDateFormatter* _dateFormatter;
+  CGFloat _horizontalInset;
+  NSDictionary<NSNumber*, NSArray<NSArray<GINode*>*>*>* _compactTransitions;
 }
 
 #pragma mark Initialization
 
 - (void)_initialize {
+  _horizontalInset = kSpacingX;
   _dateFormatter = [[NSDateFormatter alloc] init];
   _dateFormatter.dateStyle = NSDateFormatterShortStyle;
   _dateFormatter.timeStyle = NSDateFormatterShortStyle;
@@ -124,6 +129,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 
   [_graph release];
   [_dateFormatter release];
+  [_compactTransitions release];
 
   [super dealloc];
 }
@@ -196,7 +202,42 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 #pragma mark - Properties
 
 - (void)_updateView {
-  _minSize = NSMakeSize(CONVERT_X(_graph.size.width + 1) + kSelectedLabelMaxWidth, CONVERT_Y(_graph.size.height + 1) + kTitleSpacing);
+  [_compactTransitions release];
+  _compactTransitions = nil;
+  CGFloat titleSpacing = kTitleSpacing + kSpacingY;
+  CGFloat titleWidth = 0;
+  _horizontalInset = kSpacingX;
+  if (_graph.options & kGIGraphOption_CompactLayout) {
+    CGFloat leftmost = CGFLOAT_MAX;
+    for (GINode* node in _graph.nodes) {
+      leftmost = MIN(leftmost, node.x);
+    }
+    _horizontalInset = 24 - (leftmost == CGFLOAT_MAX ? 0 : leftmost * kSpacingX);
+    // Index lane-changing edges by their open row spans. Drawing can then
+    // detect crowded crossing rows without scanning the complete history.
+    NSMutableDictionary<NSNumber*, NSMutableArray<NSArray<GINode*>*>*>* transitions = [NSMutableDictionary dictionary];
+    for (GILine* line in _graph.lines) {
+      for (NSUInteger i = 1; i < line.nodes.count; ++i) {
+        GINode* child = line.nodes[i - 1];
+        GINode* parent = line.nodes[i];
+        if (child.x == parent.x) {
+          continue;
+        }
+        NSArray<GINode*>* edge = @[ child, parent ];
+        for (NSUInteger row = child.layer.index; row < parent.layer.index; ++row) {
+          if (!transitions[@(row)]) {
+            transitions[@(row)] = [NSMutableArray array];
+          }
+          [transitions[@(row)] addObject:edge];
+        }
+      }
+    }
+    _compactTransitions = [transitions copy];
+    CGSize titleSize = _CompactTitleSize(_graph);
+    titleSpacing = titleSize.height + 12;
+    titleWidth = titleSize.width;
+  }
+  _minSize = NSMakeSize(MAX(CONVERT_X(_graph.size.width + 1) + kSelectedLabelMaxWidth, _horizontalInset + titleWidth + 12), CONVERT_Y(_graph.size.height) + titleSpacing);
   [self resizeWithOldSuperviewSize:NSZeroSize];
   [self setNeedsDisplay:YES];
 }
@@ -1038,6 +1079,19 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
   }
 }
 
+// Use a common tangent on both sides of a bend. A straight adjoining lane
+// keeps the tangent vertical; a change of direction also flattens the x slope
+// to avoid an overshoot into neighbouring lanes.
+static CGFloat _CompactTangentSlope(CGPoint before, CGPoint point, CGPoint after) {
+  CGFloat incomingX = point.x - before.x;
+  CGFloat outgoingX = after.x - point.x;
+  CGFloat drop = after.y - before.y;
+  if ((incomingX * outgoingX <= 0) || (fabs(drop) < kEpsilon)) {
+    return 0;
+  }
+  return (after.x - before.x) / drop;
+}
+
 - (void)_drawCompactLine:(GILine*)line inContext:(CGContextRef)context clampedToRect:(CGRect)dirtyRect {
   NSArray* nodes = line.nodes;
   GINode* firstReal = _FirstRealNode(line);
@@ -1058,8 +1112,23 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
   BOOL mergePrefix = merge;
   NSColor* firstParentColor = firstReal.color;
   for (NSUInteger i = 1; i < nodes.count; ++i) {
-    GINode* child = nodes[i - 1];
+    NSUInteger childIndex = i - 1;
+    GINode* child = nodes[childIndex];
     GINode* parent = nodes[i];
+    // Collinear dummy points are routing scaffolding, not separate bends.
+    // Draw their diagonal as one span so its handles scale with the full drop.
+    while (parent.dummy && i + 1 < nodes.count && child.x != parent.x) {
+      GINode* next = nodes[i + 1];
+      CGPoint a = [self positionForNode:child];
+      CGPoint b = [self positionForNode:parent];
+      CGPoint c = [self positionForNode:next];
+      CGFloat cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (fabs(cross) > kEpsilon || (b.x - a.x) * (c.x - b.x) <= 0) {
+        break;
+      }
+      parent = next;
+      ++i;
+    }
     if (!child.dummy) {
       firstParentColor = child.color;
     }
@@ -1072,15 +1141,58 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
     CGPoint start = [self positionForNode:child];
     CGPoint end = [self positionForNode:parent];
     CGRect bounds = CGRectInset(CGRectMake(MIN(start.x, end.x), MIN(start.y, end.y),
-                                          fabs(start.x - end.x), fabs(start.y - end.y)), -kMainLineWidth, -kMainLineWidth);
+                                          fabs(start.x - end.x), fabs(start.y - end.y)), -(fabs(start.y - end.y) / 2 + kMainLineWidth), -(fabs(start.y - end.y) / 2 + kMainLineWidth));
     if (!CGRectIntersectsRect(bounds, dirtyRect)) {
       continue;
     }
     BOOL dashed = (line.virtual && prefix) || mergePrefix;
-    CGFloat bend = (start.y - end.y) / 2;
+    CGFloat drop = start.y - end.y;
+    CGPoint before = childIndex > 0 ? [self positionForNode:nodes[childIndex - 1]] : CGPointMake(start.x, start.y + drop);
+    CGPoint after = i + 1 < nodes.count ? [self positionForNode:nodes[i + 1]] : CGPointMake(end.x, end.y - drop);
+    CGFloat entrySlope = _CompactTangentSlope(before, start, end);
+    CGFloat exitSlope = _CompactTangentSlope(start, end, after);
+    CGFloat width = fabs(end.x - start.x);
+    // Direct commit edges share one cubic rule regardless of span or parent
+    // count. Intermediate bends are reserved for long waiting-lane arrivals.
+    BOOL clearWide = !dashed && (child.dummy || parent.dummy) && width > 2 * drop &&
+        child.commit.parents.count < 2 && parent.commit.parents.count < 2 &&
+        fabs(entrySlope) < kEpsilon && fabs(exitSlope) < kEpsilon;
+    for (NSUInteger row = child.layer.index; clearWide && row < parent.layer.index; ++row) {
+      for (NSArray<GINode*>* edge in _compactTransitions[@(row)]) {
+        GINode* otherChild = edge[0];
+        GINode* otherParent = edge[1];
+        if (otherChild == child && otherParent == parent) {
+          continue;
+        }
+        if (MAX(MIN(child.x, parent.x), MIN(otherChild.x, otherParent.x)) <
+            MIN(MAX(child.x, parent.x), MAX(otherChild.x, otherParent.x)) - kEpsilon) {
+          clearWide = NO;
+          break;
+        }
+      }
+    }
+    CGFloat handle = drop / 2;
     CGContextBeginPath(context);
     CGContextMoveToPoint(context, start.x, start.y);
-    CGContextAddCurveToPoint(context, start.x, start.y - bend, end.x, end.y + bend, end.x, end.y);
+    if (clearWide) {
+      // Two intermediate points give an isolated long connection a rounded
+      // departure and arrival, with a clear horizontal section between them.
+      CGFloat direction = end.x > start.x ? 1 : -1;
+      CGFloat radius = MIN(drop / 2, width / 4);
+      CGFloat middleY = (start.y + end.y) / 2;
+      CGPoint firstBend = CGPointMake(start.x + direction * radius, middleY);
+      CGPoint secondBend = CGPointMake(end.x - direction * radius, middleY);
+      CGContextAddCurveToPoint(context, start.x, start.y - handle,
+                              firstBend.x - direction * handle, firstBend.y, firstBend.x, firstBend.y);
+      CGContextAddLineToPoint(context, secondBend.x, secondBend.y);
+      CGContextAddCurveToPoint(context, secondBend.x + direction * handle, secondBend.y,
+                              end.x, end.y + handle, end.x, end.y);
+    } else {
+      CGFloat entryHandle = handle / hypot(entrySlope, 1);
+      CGFloat exitHandle = handle / hypot(exitSlope, 1);
+      CGContextAddCurveToPoint(context, start.x - entrySlope * entryHandle, start.y - entryHandle,
+                              end.x + exitSlope * exitHandle, end.y + exitHandle, end.x, end.y);
+    }
     // A drawing line can continue into ancestry owned by another trunk.
     // Keep the most recent real child's color across dummy waiting rows;
     // their commit points ahead to the ancestor we have not reached yet.
@@ -1092,7 +1204,7 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
   }
 }
 
-static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint* previousBranchCorner, NSMutableArray<NSValue*>* titleRowBounds, GIBranch* branch, NSColor* color, GIGraphOptions options) {
+static NSMutableAttributedString* _CreateBranchTitle(GIBranch* branch, NSColor* color, GIGraphOptions options, NSDictionary** attributes) {
   // Cache common format for multiline string
   static NSMutableDictionary* multilineTitleAttributes = nil;
   if (multilineTitleAttributes == nil) {
@@ -1177,6 +1289,47 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
   }
 
   [multilineTitle endEditing];
+  if (attributes) {
+    *attributes = multilineTitleAttributes;
+  }
+  return multilineTitle;
+}
+
+static CGSize _CompactTitleSize(GIGraph* graph) {
+  CGFloat height = 0;
+  CGFloat width = 0;
+  for (GIBranch* branch in graph.branches) {
+    NSMutableAttributedString* title = _CreateBranchTitle(branch, NSColor.labelColor, graph.options, NULL);
+    if (title.length) {
+      CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString((CFAttributedStringRef)title);
+      CGSize size = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRangeMake(0, title.length), NULL, CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX), NULL);
+      CGPathRef path = CGPathCreateWithRect(CGRectMake(kTitleOffsetX, kTitleOffsetY, ceil(size.width), ceil(size.height)), NULL);
+      CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, title.length), path, NULL);
+      CFArrayRef lines = CTFrameGetLines(frame);
+      for (CFIndex i = 0; i < CFArrayGetCount(lines); ++i) {
+        CTLineRef line = CFArrayGetValueAtIndex(lines, i);
+        CGPoint origin;
+        CTFrameGetLineOrigins(frame, CFRangeMake(i, 1), &origin);
+        origin.x += kTitleOffsetX + origin.y;
+        origin.y += kTitleOffsetY;
+        CGRect bounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+        CGFloat top = (origin.x + origin.y + CGRectGetMaxX(bounds) + CGRectGetMaxY(bounds)) * M_SQRT1_2;
+        height = MAX(height, top - branch.tipNode.layer.y * kSpacingY);
+        CGFloat right = (origin.x - origin.y + CGRectGetMaxX(bounds) - CGRectGetMinY(bounds)) * M_SQRT1_2;
+        width = MAX(width, branch.tipNode.x * kSpacingX + right);
+      }
+      CFRelease(frame);
+      CGPathRelease(path);
+      CFRelease(framesetter);
+    }
+    [title release];
+  }
+  return CGSizeMake(ceil(width), ceil(height));
+}
+
+static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint* previousBranchCorner, NSMutableArray<NSValue*>* titleRowBounds, GIBranch* branch, NSColor* color, GIGraphOptions options) {
+  NSDictionary* multilineTitleAttributes = nil;
+  NSMutableAttributedString* multilineTitle = _CreateBranchTitle(branch, color, options, &multilineTitleAttributes);
   if (multilineTitle.length == 0) {
     [multilineTitle release];
     return;  // This should only happen if we have a detached HEAD with no other references pointing to the commit
@@ -1239,7 +1392,7 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
 #endif
 
     // Max width will be reduced if it crosses titles of the next branch
-    CGFloat maxBranchTitleWidth = kMaxBranchTitleWidth;
+    CGFloat maxBranchTitleWidth = titleRowBounds ? CGFLOAT_MAX : kMaxBranchTitleWidth;
     CGRect glyphBounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
     CGRect rowBounds = CGRectOffset(glyphBounds, titleOrigin.x + origin.x, titleOrigin.y + origin.y);
     if (titleRowBounds) {

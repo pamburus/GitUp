@@ -796,7 +796,9 @@
         [continuations addObject:line];
         continue;
       }
-      BOOL integration = NO;
+      GINode* attachment = line.nodes.lastObject;
+      NSNumber* ancestorOwner = owners[@(attachment.commit.autoIncrementID)];
+      BOOL integration = ancestorOwner && ![ancestorOwner isEqualToNumber:source];
       for (GINode* node in line.nodes) {
         if ((node.primaryLine == line) && !node.dummy) {
           for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
@@ -811,7 +813,8 @@
       [(integration ? integrations : features) addObject:line];
     }
   }
-  // Establish merge corridors before fitting optional spin-offs beside them.
+  // Reserve nearby lanes for closed spin-offs before routing longer merges.
+  [lines addObjectsFromArray:features];
   [lines addObjectsFromArray:integrations];
   // Place the waiting prefixes of these integrations before optional virtual
   // markers, so the markers can remain outside the actual merge connections.
@@ -831,7 +834,6 @@
       }
     }
   }
-  [lines addObjectsFromArray:features];
   [lines addObjectsFromArray:laterContinuations];
   NSMutableSet<GILine*>* positionedLines = [NSMutableSet set];
   for (GILine* line in lines) {
@@ -977,6 +979,15 @@
         }
         if (incoming) {
           break;
+        }
+      }
+      if (!incoming && sourceOwner) {
+        // A side path may reach another trunk through ordinary first-parent
+        // commits, without containing an intermediate merge of its own.
+        GINode* attachment = line.nodes.lastObject;
+        NSNumber* ancestorOwner = owners[@(attachment.commit.autoIncrementID)];
+        if (ancestorOwner && ancestorOwner.doubleValue != source) {
+          incoming = ancestorOwner;
         }
       }
       if (incoming) {
