@@ -3,6 +3,29 @@ import Foundation
 /// Inspects paths and connector geometry without changing graph state.
 @objc(GICompactPathAnalysis)
 public final class GICompactPathAnalysis: NSObject {
+    /// Side lanes exclude trunk endpoints, allowing consecutive spin-offs to
+    /// reuse a lane. Satellite tips retain their first row for marker placement.
+    @objc public static func reservationRange(
+        in path: [GINode],
+        spinOff: Bool,
+        firstRow: UInt,
+        lastRow: UInt,
+        satellite: Bool
+    ) -> NSRange {
+        if spinOff {
+            let first = firstRow + (satellite ? 0 : 1)
+            return NSRange(location: Int(first), length: Int(lastRow - first))
+        }
+        guard let first = path.first else { return NSRange(location: NSNotFound, length: 0) }
+        var start = first.layer.index
+        var end = start
+        for node in path.dropFirst() {
+            start = min(start, node.layer.index)
+            end = max(end, node.layer.index)
+        }
+        return NSRange(location: Int(start), length: Int(end - start + 1))
+    }
+
     /// Attaches to the nearest positioned real history, including remote paths
     /// that have already been placed beside the original trunk.
     @objc public static func sharedAttachment(

@@ -15,6 +15,26 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift path reservations include every occupied row regardless of path order")
+    func swiftPathReservationIncludesOccupiedRows() throws {
+        try withGraph("a0 - a1 - a2 - a3 - a4<main>", compact: false) { graph, history in
+            let top = try #require(graph.node(for: history.mockCommit(withName: "a4")))
+            let bottom = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let expected = NSRange(location: Int(top.layer.index), length: Int(bottom.layer.index - top.layer.index + 1))
+            for path in [[top, bottom], [bottom, top]] {
+                #expect(GICompactPathAnalysis.reservationRange(in: path, spinOff: false, firstRow: 100, lastRow: 200, satellite: false) == expected)
+            }
+            #expect(GICompactPathAnalysis.reservationRange(in: [top], spinOff: false, firstRow: 100, lastRow: 200, satellite: false) == NSRange(location: Int(top.layer.index), length: 1))
+        }
+    }
+
+    @Test("Swift spin-off reservations exclude trunk endpoints", arguments: [false, true])
+    func swiftPathReservationPreservesEndpoints(satellite: Bool) {
+        let expected = satellite ? NSRange(location: 4, length: 5) : NSRange(location: 5, length: 4)
+        #expect(GICompactPathAnalysis.reservationRange(in: [], spinOff: true, firstRow: 4, lastRow: 9, satellite: satellite) == expected)
+        #expect(GICompactPathAnalysis.reservationRange(in: [], spinOff: true, firstRow: 4, lastRow: 5, satellite: false) == NSRange(location: 5, length: 0))
+    }
+
     @Test("Swift shared attachments prefer the nearest real owned node")
     func swiftSharedAttachmentPreservesPathOrder() throws {
         try withGraph("a0 - a1 - a2 - a3<main>\nf0(a1) - f1 - f2[origin/topic]", compact: false, virtual: true) { graph, history in

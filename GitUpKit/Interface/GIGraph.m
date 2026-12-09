@@ -662,8 +662,6 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
       satelliteAttachment = [GICompactPathAnalysis sharedAttachmentIn:line owners:owners positionedLines:positionedLines fallback:satelliteAttachment];
     }
     NSMutableArray<GINode*>* path = [NSMutableArray array];
-    NSUInteger start = NSNotFound;
-    NSUInteger end = 0;
     BOOL reachedTrunk = NO;
     CGFloat sharedLane = 0;
     for (GINode* node in line.nodes) {
@@ -680,8 +678,6 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
       }
       if ((node.primaryLine == line) && (node.dummy || !owners[@(node.commit.autoIncrementID)])) {
         [path addObject:node];
-        start = MIN(start, node.layer.index);
-        end = MAX(end, node.layer.index);
       }
     }
     if (!path.count) {
@@ -717,17 +713,13 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     } else {
       preference = [[GICompactLanePreference alloc] initWithInitialLane:line.x];
     }
-    BOOL spinOff = preference.spinOff;
-    NSRange range = NSMakeRange(start, end - start + 1);
-    if (spinOff) {
-      GINode* first = line.nodes.firstObject;
-      GINode* last = satelliteAnchor ? satelliteAttachment : line.nodes.lastObject;
-      // Endpoints occupy the trunk, not this side lane. Two consecutive
-      // spin-offs can share a trunk commit and reuse the same side without
-      // their curved connections overlapping.
-      NSUInteger firstRow = first.layer.index + (satelliteAnchor ? 0 : 1);
-      range = NSMakeRange(firstRow, last.layer.index - firstRow);
-    }
+    GINode* first = line.nodes.firstObject;
+    GINode* last = satelliteAnchor ? satelliteAttachment : line.nodes.lastObject;
+    NSRange range = [GICompactPathAnalysis reservationRangeIn:path
+                                                    spinOff:preference.spinOff
+                                                   firstRow:first.layer.index
+                                                    lastRow:last.layer.index
+                                                  satellite:satelliteAnchor != nil];
     GICompactLaneSearch* search = [[GICompactLaneSearch alloc] initWithPreference:preference
                                                                   ancestorFan:ancestorFan
                                                                   trunkOrigin:trunkOrigin
