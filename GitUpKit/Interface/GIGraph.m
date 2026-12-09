@@ -593,10 +593,11 @@
   NSMutableSet<GILine*>* positionedLines = [NSMutableSet set];
   for (GILine* line in lines) {
     GINode* tipNode = line.nodes.firstObject;
-    GCHistoryCommit* projectedTipAnchor = line.branchMainLine ? projectedTipAnchors[@(tipNode.commit.autoIncrementID)] : nil;
-    GCHistoryCommit* satelliteAnchor = projectedTipAnchor ?: (line.branchMainLine ? satelliteAnchors[@(tipNode.commit.autoIncrementID)] : nil);
-    BOOL ancestorFan = projectedTipAnchor || (satelliteAnchor && ![relatedSatellites containsObject:line.branch] && [grouping joinsAncestorFan:satelliteAnchor]);
-    BOOL projectedLabelPadding = line.branchMainLine && [multilineTipCommits containsObject:@(tipNode.commit.autoIncrementID)];
+    GICompactLineClassification* classification = [[GICompactLineClassification alloc] initWithLine:line projectedTipAnchors:projectedTipAnchors satelliteAnchors:satelliteAnchors multilineTipCommits:multilineTipCommits relatedSatellites:relatedSatellites grouping:grouping];
+    GCHistoryCommit* projectedTipAnchor = classification.projectedTipAnchor;
+    GCHistoryCommit* satelliteAnchor = classification.satelliteAnchor;
+    BOOL ancestorFan = classification.ancestorFan;
+    BOOL projectedLabelPadding = classification.projectedLabelPadding;
     if (line.branchMainLine && !satelliteAnchor) {
       NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:line.nodes.count];
       for (GINode* node in line.nodes) [columns addObject:@(node.x)];

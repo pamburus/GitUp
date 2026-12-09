@@ -176,3 +176,26 @@ public final class GICompactSideGroups: NSObject {
     }
 
 }
+
+/// Classifies a drawing line before its attachment and lane are selected.
+@objc(GICompactLineClassification)
+public final class GICompactLineClassification: NSObject {
+    @objc public let projectedTipAnchor: GCHistoryCommit?
+    @objc public let satelliteAnchor: GCHistoryCommit?
+    @objc public let ancestorFan: Bool
+    @objc public let projectedLabelPadding: Bool
+
+    @objc public init(line: GILine, projectedTipAnchors: [NSNumber: GCHistoryCommit], satelliteAnchors: [NSNumber: GCHistoryCommit], multilineTipCommits: Set<NSNumber>, relatedSatellites: Set<GIBranch>, grouping: GICompactSideGroups) {
+        let tip = (line.nodes.first as? GINode)?.commit
+        let key = tip.map { NSNumber(value: $0.autoIncrementID) }
+        let projected = line.isBranchMainLine ? key.flatMap { projectedTipAnchors[$0] } : nil
+        let satellite = projected ?? (line.isBranchMainLine ? key.flatMap { satelliteAnchors[$0] } : nil)
+        projectedTipAnchor = projected
+        satelliteAnchor = satellite
+        ancestorFan = projected != nil || (satellite.map { anchor in
+            !relatedSatellites.contains(line.branch) && grouping.joinsAncestorFan(anchor)
+        } ?? false)
+        projectedLabelPadding = line.isBranchMainLine && (key.map { multilineTipCommits.contains($0) } ?? false)
+        super.init()
+    }
+}
