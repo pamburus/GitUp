@@ -15,6 +15,30 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift trunk placement preserves display order and owner lanes", arguments: [false, true])
+    func swiftTrunkPlacementPreservesOrder(reverse: Bool) throws {
+        try withGraph("a0 - a1 - a2<main>\nb0 - b1<other>", compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            #expect(branches.count == 2)
+            let ordered = reverse ? Array(branches.reversed()) : branches
+            let first = try #require(history.mockCommit(withName: "a0"))
+            let second = try #require(history.mockCommit(withName: "b0"))
+            let seeds = [NSNumber(value: first.autoIncrementID): ordered[0], NSNumber(value: second.autoIncrementID): ordered[1]]
+            let placement = GICompactTrunkPlacement(displayBranches: ordered, owningBranches: seeds, satelliteCount: 2, projectedTipCount: 2, spacing: 4)
+            #expect(placement.origin == 9 && placement.count == 2)
+            #expect(placement.lanes[ordered[0]] == 9 && placement.lanes[ordered[1]] == 13)
+            #expect(placement.owners[NSNumber(value: first.autoIncrementID)] == 9)
+            #expect(placement.owners[NSNumber(value: second.autoIncrementID)] == 13)
+        }
+    }
+
+    @Test("Swift trunk placement retains the margin with no branches")
+    func swiftTrunkPlacementPreservesEmptyInput() {
+        let placement = GICompactTrunkPlacement(displayBranches: [], owningBranches: [:], satelliteCount: 0, projectedTipCount: 0, spacing: 1)
+        #expect(placement.origin == 1 && placement.count == 0)
+        #expect(placement.lanes.isEmpty && placement.owners.isEmpty)
+    }
+
     @Test("Swift line classification preserves projected precedence and related fan exclusions", arguments: [false, true])
     func swiftLineClassificationPreservesAnchors(related: Bool) throws {
         try withGraph("a0 - a1 - a2<older> - a3 - a4 - a5<newer> - a6 - a7 - a8<main>", compact: false, virtual: true) { graph, history in
