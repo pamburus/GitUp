@@ -18,5 +18,7 @@
 @interface GILayer : NSObject
 @property(nonatomic, readonly) NSArray* nodes;  // NOT RETAINED
 @property(nonatomic, readonly) NSArray* lines;  // NOT RETAINED
+// Vertical graph coordinate; mutation remains internal to layout.
+@property(nonatomic, readonly) CGFloat y;
 @property(nonatomic, readonly) NSUInteger index;  // Matches index in layers array
 @end

@@ -684,17 +684,7 @@
     [titlePaddingColumns setSet:mapping.paddingColumns];
   };
   GICompactConnectorObstacles* obstacles = [[GICompactConnectorObstacles alloc] init];
-  for (GILine* line in _lines) {
-    NSArray<GINode*>* nodes = line.nodes;
-    NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:nodes.count];
-    for (GINode* node in nodes) [columns addObject:@(node.x)];
-    for (NSValue* value in [GICompactPathAnalysis obstacleRangesWithColumns:columns]) {
-      NSRange range = value.rangeValue;
-      GINode* first = nodes[range.location];
-      GINode* last = nodes[NSMaxRange(range)];
-      [obstacles appendWithStart:CGPointMake(first.x, first.layer.y) end:CGPointMake(last.x, last.layer.y) owner:line];
-    }
-  }
+  for (GILine* line in _lines) [obstacles appendWithLine:line];
   NSMutableArray<NSNumber*>* localTrunkLanes = [NSMutableArray array];
   for (GIBranch* branch in displayBranches) {
     if (branch.localBranches.count) [localTrunkLanes addObject:@(branch.mainLine.x)];
