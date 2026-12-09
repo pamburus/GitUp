@@ -15,6 +15,24 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift column mappings read node and line positions directly")
+    func swiftColumnMappingReadsGraphCoordinates() throws {
+        try withGraph("a0 - a1 - a2<main>", compact: false) { graph, _ in
+            let nodes = try #require(graph.nodes as? [GINode])
+            let lines = try #require(graph.lines as? [GILine])
+            for node in nodes { node.setValue(2.0, forKey: "x") }
+            for line in lines {
+                line.setValue(7.0, forKey: "x")
+                #expect(abs(line.x - 7) < 0.000001)
+            }
+            let insertion = GICompactColumnInsertion(insertion: 0, nodes: nodes, lines: lines, paddingColumns: [1])
+            #expect(insertion.columns == [1: 2, 2: 3, 7: 8])
+            #expect(insertion.paddingColumns == [2])
+            let compact = GICompactColumnMapping(nodes: nodes, paddingColumns: [1])
+            #expect(compact.columns == [1: 1, 2: 1.5])
+        }
+    }
+
     @Test("Swift obstacle construction reads node and layer coordinates")
     func swiftObstacleConstructionPreservesGraphGeometry() throws {
         try withGraph("a0 - a1 - a2<main>", compact: false) { graph, history in

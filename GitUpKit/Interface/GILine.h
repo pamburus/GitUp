@@ -18,6 +18,8 @@
 @class GIBranch;
 
 @interface GILine : NSObject
+// Horizontal graph coordinate; mutation remains internal to layout.
+@property(nonatomic, readonly) CGFloat x;
 @property(nonatomic, readonly) GIBranch* branch;  // NOT RETAINED
 @property(nonatomic, readonly) NSArray* nodes;  // NOT RETAINED
 
