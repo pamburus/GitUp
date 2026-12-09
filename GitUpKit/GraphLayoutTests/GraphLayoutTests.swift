@@ -15,6 +15,34 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift trunk label padding retains ranked order and excludes non-trunks")
+    func swiftTrunkLabelPaddingPreservesSelection() throws {
+        try withGraph("a0 - a1<main>[origin/main]\nb0 - b1<other>[origin/other]\nc0 - c1<single>", compact: false) { graph, _ in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let tips = GICompactTipClassification(rankedBranches: branches, owningBranches: [:])
+            let multiline = branches.filter { ($0.tipNode.commit?.localBranches?.count ?? 0) + ($0.tipNode.commit?.remoteBranches?.count ?? 0) > 1 }
+            #expect(multiline.count == 2)
+            let ordered = Array(branches.reversed())
+            #expect(tips.paddedTrunks(in: ordered, trunkBranches: Set(branches)) == Array(multiline.reversed()))
+            #expect(tips.paddedTrunks(in: ordered, trunkBranches: []) == [])
+            let selected = try #require(multiline.first)
+            #expect(tips.paddedTrunks(in: ordered, trunkBranches: [selected]) == [selected])
+        }
+    }
+
+    @Test("Swift projected multiline tips do not reserve padding on their old trunk")
+    func swiftTrunkLabelPaddingExcludesProjectedMarkers() throws {
+        try withGraph("a0 - a1<older>[origin/older] - a2 - a3<main>", compact: false, virtual: true) { graph, _ in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+            let tips = GICompactTipClassification(rankedBranches: ranking.rankedBranches, owningBranches: ownership.owningBranches)
+            #expect(!tips.projectedTipAnchors.isEmpty && !tips.multilineTipCommits.isEmpty)
+            #expect(tips.paddedTrunks(in: branches, trunkBranches: Set(branches)).isEmpty)
+        }
+    }
+
     @Test("Swift branch palette selection collects full local and remote names")
     func swiftBranchPalettePreservesReferenceNames() throws {
         try withGraph("a0 - a1<main><alias>[origin/main]{v1}", compact: false) { graph, _ in
