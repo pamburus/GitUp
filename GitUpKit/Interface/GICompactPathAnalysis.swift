@@ -3,6 +3,26 @@ import Foundation
 /// Inspects paths and connector geometry without changing graph state.
 @objc(GICompactPathAnalysis)
 public final class GICompactPathAnalysis: NSObject {
+    /// Attaches to the nearest positioned real history, including remote paths
+    /// that have already been placed beside the original trunk.
+    @objc public static func sharedAttachment(
+        in line: GILine,
+        owners: [NSNumber: NSNumber],
+        positionedLines: Set<GILine>,
+        fallback: GINode?
+    ) -> GINode? {
+        for case let node as GINode in line.nodes where !node.isDummy {
+            if let commit = node.commit,
+               owners[NSNumber(value: commit.autoIncrementID)] != nil {
+                return node
+            }
+            if node.primaryLine !== line, positionedLines.contains(node.primaryLine) {
+                return node
+            }
+        }
+        return fallback
+    }
+
     /// Returns the real secondary-parent endpoint of a pure connector whose
     /// waiting lane was pushed outside its endpoints by occupied columns.
     @objc public static func mergeConnectorEnd(
