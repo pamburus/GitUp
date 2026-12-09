@@ -661,24 +661,15 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     if (satelliteAnchor) {
       satelliteAttachment = [GICompactPathAnalysis sharedAttachmentIn:line owners:owners positionedLines:positionedLines fallback:satelliteAttachment];
     }
-    NSMutableArray<GINode*>* path = [NSMutableArray array];
-    BOOL reachedTrunk = NO;
-    CGFloat sharedLane = 0;
-    for (GINode* node in line.nodes) {
-      if (satelliteAnchor && !node.dummy && (reachedTrunk || (node == satelliteAttachment))) {
-        reachedTrunk = YES;
-        sharedLane = node.x;
-      }
-      if (reachedTrunk) {
-        if (node.dummy && (node.primaryLine == line)) {
-          node.x = sharedLane;
-          [reservations reserveWithLane:sharedLane row:node.layer.index];
-        }
-        continue;
-      }
-      if ((node.primaryLine == line) && (node.dummy || !owners[@(node.commit.autoIncrementID)])) {
-        [path addObject:node];
-      }
+    NSMutableArray<NSNumber*>* pathColumns = [NSMutableArray arrayWithCapacity:line.nodes.count];
+    for (GINode* node in line.nodes) [pathColumns addObject:@(node.x)];
+    GICompactPathPlacement* placement = [[GICompactPathPlacement alloc] initWithLine:line owners:owners satellite:satelliteAnchor != nil attachment:satelliteAttachment columns:pathColumns];
+    NSArray<GINode*>* path = placement.path;
+    NSDictionary<NSNumber*, NSNumber*>* sharedWaitLanes = placement.sharedWaitLanes;
+    for (NSNumber* index in sharedWaitLanes) {
+      GINode* node = line.nodes[index.unsignedIntegerValue];
+      node.x = sharedWaitLanes[index].doubleValue;
+      [reservations reserveWithLane:node.x row:node.layer.index];
     }
     if (!path.count) {
       continue;

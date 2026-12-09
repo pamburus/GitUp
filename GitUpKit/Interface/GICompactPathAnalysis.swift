@@ -253,3 +253,39 @@ public final class GICompactConnectorObstacles: NSObject {
         }
     }
 }
+
+/// Selects unpositioned nodes and keeps older dummy waits on shared history.
+@objc(GICompactPathPlacement)
+public final class GICompactPathPlacement: NSObject {
+    @objc public let path: [GINode]
+    /// Node indices mapped to the lane of their preceding real commit.
+    @objc public let sharedWaitLanes: [NSNumber: NSNumber]
+
+    @objc public init(line: GILine, owners: [NSNumber: NSNumber], satellite: Bool, attachment: GINode?, columns: [NSNumber]) {
+        let nodes = line.nodes as? [GINode] ?? []
+        precondition(nodes.count == columns.count)
+        var path: [GINode] = []
+        var waits: [NSNumber: NSNumber] = [:]
+        var reachedTrunk = false
+        var sharedLane: NSNumber = 0
+        for (index, node) in nodes.enumerated() {
+            if satellite && !node.isDummy && (reachedTrunk || node === attachment) {
+                reachedTrunk = true
+                sharedLane = columns[index]
+            }
+            if reachedTrunk {
+                if node.isDummy && node.primaryLine === line {
+                    waits[NSNumber(value: index)] = sharedLane
+                }
+                continue
+            }
+            let owned = node.commit.flatMap { owners[NSNumber(value: $0.autoIncrementID)] } != nil
+            if node.primaryLine === line && (node.isDummy || !owned) {
+                path.append(node)
+            }
+        }
+        self.path = path
+        sharedWaitLanes = waits
+        super.init()
+    }
+}

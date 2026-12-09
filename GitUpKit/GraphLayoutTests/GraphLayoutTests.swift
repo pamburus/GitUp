@@ -15,6 +15,48 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift placement paths exclude owned real commits and stop at satellite attachments")
+    func swiftPlacementPathPreservesAttachment() throws {
+        try withGraph("a0 - a1 - a2 - a3<main>\nf0(a1) - f1 - f2[origin/topic]", compact: false, virtual: true) { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f2")))
+            let middle = try #require(graph.node(for: history.mockCommit(withName: "f1")))
+            let older = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let line = try #require(tip.primaryLine)
+            let nodes = try #require(line.nodes as? [GINode])
+            let columns = nodes.map { NSNumber(value: $0.layer.index * 10) }
+            let commit = try #require(middle.commit)
+            let regular = GICompactPathPlacement(line: line, owners: [NSNumber(value: commit.autoIncrementID): 0], satellite: false, attachment: nil, columns: columns)
+            #expect(regular.path.contains(tip))
+            #expect(!regular.path.contains(middle))
+            #expect(regular.path.contains(older))
+            #expect(regular.sharedWaitLanes.isEmpty)
+            let satellite = GICompactPathPlacement(line: line, owners: [:], satellite: true, attachment: middle, columns: columns)
+            #expect(satellite.path.contains(tip))
+            #expect(!satellite.path.contains(middle) && !satellite.path.contains(older))
+        }
+    }
+
+    @Test("Swift shared waits follow the preceding real attachment lane")
+    func swiftPlacementPathPreservesSharedWaits() throws {
+        let notation = "r0 - r1 - r2<master>\ns0(r2) - s1<stable>\nd0(r2) - d1 - d2 - d3 - d4<develop>"
+        try withGraph(notation, virtual: true) { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "s0")))
+            let older = try #require(graph.node(for: history.mockCommit(withName: "r2")))
+            let line = try #require(tip.primaryLine)
+            let nodes = try #require(line.nodes as? [GINode])
+            let columns = nodes.map { NSNumber(value: $0.layer.index * 10) }
+            let tipIndex = try #require(nodes.firstIndex(of: tip))
+            let olderIndex = try #require(nodes.firstIndex(of: older))
+            let waiting = nodes.indices.filter { $0 > tipIndex && $0 < olderIndex && nodes[$0].isDummy && nodes[$0].primaryLine === line }
+            #expect(!waiting.isEmpty)
+            let placement = GICompactPathPlacement(line: line, owners: [:], satellite: true, attachment: tip, columns: columns)
+            for index in waiting {
+                #expect(placement.sharedWaitLanes[NSNumber(value: index)] == columns[tipIndex])
+                #expect(!placement.path.contains(nodes[index]))
+            }
+        }
+    }
+
     @Test("Swift path reservations include every occupied row regardless of path order")
     func swiftPathReservationIncludesOccupiedRows() throws {
         try withGraph("a0 - a1 - a2 - a3 - a4<main>", compact: false) { graph, history in
