@@ -1,0 +1,56 @@
+import Foundation
+
+/// Assigns first-parent ownership separately from sibling branch display order.
+@objc(GICompactBranchOwnership)
+public final class GICompactBranchOwnership: NSObject {
+    @objc public let owningBranches: [NSNumber: GIBranch]
+    @objc public let displayBranches: [GIBranch]
+
+    @objc public init(trunkBranches: [GIBranch], lengths: [NSNumber: NSNumber]) {
+        var owners: [UInt: GIBranch] = [:]
+        for branch in trunkBranches {
+            var commit = branch.tipNode?.commit
+            while let current = commit, owners[current.autoIncrementID] == nil {
+                owners[current.autoIncrementID] = branch
+                commit = current.parents?.first as? GCHistoryCommit
+            }
+        }
+
+        // Reorder only paths with one parent throughout their exclusive history.
+        // Merge paths and commits already claimed by another trunk stay put.
+        var siblingsByOwner: [ObjectIdentifier: [Int]] = [:]
+        var forkLengths: [Int: UInt] = [:]
+        for (index, branch) in trunkBranches.enumerated() {
+            var commit = branch.tipNode?.commit
+            var pureTopic = commit.map { owners[$0.autoIncrementID] === branch } ?? false
+            while let current = commit, owners[current.autoIncrementID] === branch {
+                guard current.parents?.count == 1 else {
+                    pureTopic = false
+                    break
+                }
+                commit = current.parents?.first as? GCHistoryCommit
+            }
+            if pureTopic, let fork = commit, let owner = owners[fork.autoIncrementID] {
+                siblingsByOwner[ObjectIdentifier(owner), default: []].append(index)
+                forkLengths[index] = lengths[NSNumber(value: fork.autoIncrementID)]?.uintValue ?? 0
+            }
+        }
+
+        var displayed = trunkBranches
+        for siblings in siblingsByOwner.values {
+            let ordered = siblings.sorted { first, second in
+                let firstLength = forkLengths[first] ?? 0
+                let secondLength = forkLengths[second] ?? 0
+                return firstLength == secondLength ? first < second : firstLength > secondLength
+            }
+            for (slot, source) in zip(siblings, ordered) {
+                displayed[slot] = trunkBranches[source]
+            }
+        }
+        owningBranches = Dictionary(uniqueKeysWithValues: owners.map {
+            (NSNumber(value: $0.key), $0.value)
+        })
+        displayBranches = displayed
+        super.init()
+    }
+}

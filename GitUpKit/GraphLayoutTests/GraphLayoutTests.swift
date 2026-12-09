@@ -6,6 +6,64 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
+    @Test("Swift commit ownership handles empty input")
+    func swiftCommitOwnershipHandlesEmptyInput() {
+        let ownership = GICompactBranchOwnership(trunkBranches: [], lengths: [:])
+        #expect(ownership.owningBranches.isEmpty)
+        #expect(ownership.displayBranches.isEmpty)
+    }
+
+    @Test("Swift commit ownership keeps shared ancestors on the longest trunk")
+    func swiftCommitOwnershipPreservesSharedAncestors() throws {
+        try withGraph("a0 - a1 - a2 - a3 - a4<main>\nf0(a1) - f1<topic>", compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+            let main = try #require(selection.trunkBranches.first)
+            let topic = try #require(selection.trunkBranches.last)
+            for name in ["a0", "a1", "a2", "a3", "a4"] {
+                let commit = try #require(history.mockCommit(withName: name))
+                #expect(ownership.owningBranches[NSNumber(value: commit.autoIncrementID)] === main)
+            }
+            for name in ["f0", "f1"] {
+                let commit = try #require(history.mockCommit(withName: name))
+                #expect(ownership.owningBranches[NSNumber(value: commit.autoIncrementID)] === topic)
+            }
+        }
+    }
+
+    @Test("Swift sibling display order follows forks without changing commit ownership")
+    func swiftSiblingDisplayOrderPreservesOwnership() throws {
+        let main = "r0 - a1(r0)" + (2...8).map { " - a\($0)" }.joined() + "<main>"
+        try withGraph(main + "\nf0(a2) - f1 - f2<older>\ng0(a3)<newer>", compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+            let expected = try ["a8", "g0", "f2"].map { try #require(history.mockCommit(withName: $0)) }
+            #expect(ownership.displayBranches.map { $0.tipNode.commit } == expected)
+            let older = try #require(selection.trunkBranches.first { $0.tipNode.commit === expected[2] })
+            let commit = try #require(history.mockCommit(withName: "f0"))
+            #expect(ownership.owningBranches[NSNumber(value: commit.autoIncrementID)] === older)
+        }
+    }
+
+    @Test("Swift sibling ordering leaves merge paths in their ranked slots")
+    func swiftSiblingOrderingPreservesMergeSlots() throws {
+        let main = "r0 - a1(r0)" + (2...8).map { " - a\($0)" }.joined() + "<main>"
+        let topics = "f0(a1) - f1 - f2 - f3 - f4 - f5<older>\nm0(a4,f5) - m1<integration>\ng0(a5)<newer>"
+        try withGraph(main + "\n" + topics, compact: false, virtual: true) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+            let expected = try ["a8", "g0", "m1", "f5"].map { try #require(history.mockCommit(withName: $0)) }
+            #expect(ownership.displayBranches.map { $0.tipNode.commit } == expected)
+            #expect(ownership.displayBranches[2] === selection.trunkBranches[2])
+        }
+    }
+
     @Test("Swift trunk selection handles empty input")
     func swiftTrunkSelectionHandlesEmptyInput() {
         let selection = GICompactBranchSelection(rankedBranches: [])

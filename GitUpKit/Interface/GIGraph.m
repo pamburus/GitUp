@@ -608,55 +608,12 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   NSArray<GIBranch*>* satellites = selection.satelliteBranches;
   NSDictionary<NSNumber*, GCHistoryCommit*>* satelliteAnchors = selection.satelliteAnchors;
 
-  // Claim first-parent ancestry from the longest trunk first. Shared ancestors
-  // have one position even when several references lead to the same history.
+  GICompactBranchOwnership* ownership = [[GICompactBranchOwnership alloc] initWithTrunkBranches:branches lengths:lengths];
+  NSDictionary<NSNumber*, GIBranch*>* owningBranches = ownership.owningBranches;
+  NSArray<GIBranch*>* displayBranches = ownership.displayBranches;
   NSMutableDictionary<NSNumber*, NSNumber*>* owners = [NSMutableDictionary dictionary];
-  NSMutableDictionary<NSNumber*, GIBranch*>* owningBranches = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* occupied = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* crossings = [NSMutableDictionary dictionary];
-  for (GIBranch* branch in branches) {
-    GCHistoryCommit* commit = branch.tipNode.commit;
-    while (commit && !owningBranches[@(commit.autoIncrementID)]) {
-      owningBranches[@(commit.autoIncrementID)] = branch;
-      commit = commit.parents.firstObject;
-    }
-  }
-  // Pure local topic paths sharing a trunk follow their fork order. Their
-  // exclusive commit count must not make a newer fork cross an older topic.
-  // Keep ownership and integration paths in their existing ranked order.
-  NSMutableDictionary<NSValue*, NSMutableArray<GIBranch*>*>* siblingTopics = [NSMutableDictionary dictionary];
-  NSMutableDictionary<NSValue*, GCHistoryCommit*>* topicForks = [NSMutableDictionary dictionary];
-  for (GIBranch* branch in branches) {
-    GCHistoryCommit* commit = branch.tipNode.commit;
-    BOOL pureTopic = owningBranches[@(commit.autoIncrementID)] == branch;
-    while (commit && owningBranches[@(commit.autoIncrementID)] == branch) {
-      if (commit.parents.count != 1) {
-        pureTopic = NO;
-        break;
-      }
-      commit = commit.parents.firstObject;
-    }
-    if (pureTopic && commit) {
-      NSValue* ownerKey = [NSValue valueWithNonretainedObject:owningBranches[@(commit.autoIncrementID)]];
-      if (!siblingTopics[ownerKey]) {
-        siblingTopics[ownerKey] = [NSMutableArray array];
-      }
-      [siblingTopics[ownerKey] addObject:branch];
-      topicForks[[NSValue valueWithNonretainedObject:branch]] = commit;
-    }
-  }
-  NSMutableArray<GIBranch*>* displayBranches = [branches mutableCopy];
-  for (NSArray<GIBranch*>* siblings in siblingTopics.allValues) {
-    NSArray<GIBranch*>* ordered = [siblings sortedArrayUsingComparator:^NSComparisonResult(GIBranch* a, GIBranch* b) {
-      GCHistoryCommit* first = topicForks[[NSValue valueWithNonretainedObject:a]];
-      GCHistoryCommit* second = topicForks[[NSValue valueWithNonretainedObject:b]];
-      NSComparisonResult result = [lengths[@(second.autoIncrementID)] compare:lengths[@(first.autoIncrementID)]];
-      return result == NSOrderedSame ? [@([branches indexOfObject:a]) compare:@([branches indexOfObject:b])] : result;
-    }];
-    for (NSUInteger i = 0; i < siblings.count; ++i) {
-      displayBranches[[branches indexOfObject:siblings[i]]] = ordered[i];
-    }
-  }
   NSUInteger projectedTipCount = 0;
   for (GIBranch* branch in rankedBranches) {
     if (branch.mainLine.virtual && owningBranches[@(branch.tipNode.commit.autoIncrementID)] && (owningBranches[@(branch.tipNode.commit.autoIncrementID)] != branch)) {
