@@ -410,6 +410,12 @@
                                         <menu key="menu" id="FSB-Wc-ZmT">
                                             <items>
                                                 <menuItem title="Show" state="on" hidden="YES" id="hR8-Mf-qwD"/>
+                                                <menuItem title="Compact History Layout" id="cHL-01-opt">
+                                                    <connections>
+                                                        <action selector="toggleCompactHistoryLayout:" target="-1" id="cHL-02-act"/>
+                                                    </connections>
+                                                </menuItem>
+                                                <menuItem isSeparatorItem="YES" id="cHL-03-sep"/>
                                                 <menuItem title="Virtual Branch Tips" keyEquivalent="V" id="Ne2-cw-7dM">
                                                     <connections>
                                                         <action selector="toggleVirtualTips:" target="-1" id="VdB-uU-KY2"/>

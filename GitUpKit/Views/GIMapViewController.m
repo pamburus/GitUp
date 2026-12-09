@@ -33,6 +33,7 @@
 #define kPersistentViewStateKey_ShowTagTips kPersistentViewStateKeyNamespace @"ShowTagTips"
 #define kPersistentViewStateKey_ShowRemoteBranchTips kPersistentViewStateKeyNamespace @"ShowRemoteBranchTips"
 #define kPersistentViewStateKey_ShowStaleBranchTips kPersistentViewStateKeyNamespace @"ShowStaleBranchTips"
+#define kPersistentViewStateKey_CompactHistoryLayout kPersistentViewStateKeyNamespace @"CompactHistoryLayout"
 
 #define kPersistentViewStateKey_BranchesOfInterest kPersistentViewStateKeyNamespace @"BranchesOfInterest"
 
@@ -69,6 +70,7 @@
 
 @implementation GIMapViewController {
   BOOL _showsVirtualTips;
+  BOOL _compactHistoryLayout;
   BOOL _hidesTagTips;
   BOOL _hidesRemoteBranchTips;
   BOOL _hidesStaleBranchTips;
@@ -78,6 +80,7 @@
 - (instancetype)initWithRepository:(GCLiveRepository*)repository {
   if ((self = [super initWithRepository:repository])) {
     _showsVirtualTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_HideVirtualTips] boolValue];
+    _compactHistoryLayout = [[self.repository userInfoForKey:kPersistentViewStateKey_CompactHistoryLayout] boolValue];
     _hidesTagTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowTagTips] boolValue];
     _hidesRemoteBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowRemoteBranchTips] boolValue];
     _hidesStaleBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowStaleBranchTips] boolValue];
@@ -223,6 +226,9 @@
   }
 
   GIGraphOptions options = kGIGraphOption_PreserveUpstreamRemoteBranchTips;
+  if (_compactHistoryLayout) {
+    options |= kGIGraphOption_CompactLayout;
+  }
   if (_showsVirtualTips) {
     options |= kGIGraphOption_ShowVirtualTips;
   }
@@ -704,6 +710,10 @@
 }
 
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+  if (item.action == @selector(toggleCompactHistoryLayout:)) {
+    [(NSMenuItem*)item setState:(_compactHistoryLayout ? NSControlStateValueOn : NSControlStateValueOff)];
+    return YES;
+  }
   BOOL editingDisabled = _previewHistory || self.repository.hasBackgroundOperationInProgress;
 
   if ((item.action == @selector(fetchAllRemoteBranches:)) || (item.action == @selector(fetchAllRemoteTags:)) || (item.action == @selector(fetchAndPruneAllRemoteTags:)) || (item.action == @selector(pushAllLocalBranches:)) || (item.action == @selector(pushAllTags:))) {
@@ -838,6 +848,12 @@
 
 - (IBAction)toggleVirtualTips:(id)sender {
   self.showsVirtualTips = !_showsVirtualTips;
+}
+
+- (IBAction)toggleCompactHistoryLayout:(id)sender {
+  _compactHistoryLayout = !_compactHistoryLayout;
+  [self.repository setUserInfo:@(_compactHistoryLayout) forKey:kPersistentViewStateKey_CompactHistoryLayout];
+  [self _reloadMap:YES];
 }
 
 - (IBAction)toggleTagTips:(id)sender {

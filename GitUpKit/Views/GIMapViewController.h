@@ -46,6 +46,7 @@
 - (IBAction)toggleTagLabels:(id)sender;
 - (IBAction)toggleBranchLabels:(id)sender;
 - (IBAction)toggleVirtualTips:(id)sender;
+- (IBAction)toggleCompactHistoryLayout:(id)sender;
 - (IBAction)toggleTagTips:(id)sender;
 - (IBAction)toggleRemoteBranchTips:(id)sender;
 - (IBAction)toggleStaleBranchTips:(id)sender;

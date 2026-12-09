@@ -24,6 +24,14 @@
   void* _additionalParents;
 }
 
+#if __GI_HAS_APPKIT__
+@synthesize color = _color;
+
+- (NSColor*)color {
+  return _color ?: _primaryLine.color;
+}
+#endif
+
 - (instancetype)initWithLayer:(GILayer*)layer primaryLine:(GILine*)line commit:(GCHistoryCommit*)commit dummy:(BOOL)dummy alternateCommit:(GCHistoryCommit*)alternateCommit {
   if ((self = [super init])) {
     _primaryLine = line;
@@ -36,6 +44,9 @@
 }
 
 - (void)dealloc {
+#if __GI_HAS_APPKIT__
+  [_color release];
+#endif
   if (_parentCount > 2) {
     CFRelease(_additionalParents);
   }
