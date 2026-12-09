@@ -581,20 +581,65 @@
   NSMutableDictionary<NSNumber*, GIBranch*>* owningBranches = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* occupied = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* crossings = [NSMutableDictionary dictionary];
-  // Remote tips projected to the top can coexist over the same rows. Leave
-  // enough outer cells so they never need to fill the local merge corridor.
-  CGFloat trunkOrigin = 1 + satellites.count;
-  NSUInteger trunk = 0;
   for (GIBranch* branch in branches) {
-    // Reserve one cell to the left for a short spin-off without moving trunks.
-    CGFloat lane = trunkOrigin + trunk++ * spacing;
-    branch.mainLine.x = lane;
-    GCHistoryCommit* commit = [(GINode*)branch.mainLine.nodes.firstObject commit];
-    while (commit && !owners[@(commit.autoIncrementID)]) {
-      owners[@(commit.autoIncrementID)] = @(lane);
+    GCHistoryCommit* commit = branch.tipNode.commit;
+    while (commit && !owningBranches[@(commit.autoIncrementID)]) {
       owningBranches[@(commit.autoIncrementID)] = branch;
       commit = commit.parents.firstObject;
     }
+  }
+  // Pure local topic paths sharing a trunk follow their fork order. Their
+  // exclusive commit count must not make a newer fork cross an older topic.
+  // Keep ownership and integration paths in their existing ranked order.
+  NSMutableDictionary<NSValue*, NSMutableArray<GIBranch*>*>* siblingTopics = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSValue*, GCHistoryCommit*>* topicForks = [NSMutableDictionary dictionary];
+  for (GIBranch* branch in branches) {
+    GCHistoryCommit* commit = branch.tipNode.commit;
+    BOOL pureTopic = owningBranches[@(commit.autoIncrementID)] == branch;
+    while (commit && owningBranches[@(commit.autoIncrementID)] == branch) {
+      if (commit.parents.count != 1) {
+        pureTopic = NO;
+        break;
+      }
+      commit = commit.parents.firstObject;
+    }
+    if (pureTopic && commit) {
+      NSValue* ownerKey = [NSValue valueWithNonretainedObject:owningBranches[@(commit.autoIncrementID)]];
+      if (!siblingTopics[ownerKey]) {
+        siblingTopics[ownerKey] = [NSMutableArray array];
+      }
+      [siblingTopics[ownerKey] addObject:branch];
+      topicForks[[NSValue valueWithNonretainedObject:branch]] = commit;
+    }
+  }
+  NSMutableArray<GIBranch*>* displayBranches = [branches mutableCopy];
+  for (NSArray<GIBranch*>* siblings in siblingTopics.allValues) {
+    NSArray<GIBranch*>* ordered = [siblings sortedArrayUsingComparator:^NSComparisonResult(GIBranch* a, GIBranch* b) {
+      GCHistoryCommit* first = topicForks[[NSValue valueWithNonretainedObject:a]];
+      GCHistoryCommit* second = topicForks[[NSValue valueWithNonretainedObject:b]];
+      NSComparisonResult result = [lengths[@(second.autoIncrementID)] compare:lengths[@(first.autoIncrementID)]];
+      return result == NSOrderedSame ? [@([branches indexOfObject:a]) compare:@([branches indexOfObject:b])] : result;
+    }];
+    for (NSUInteger i = 0; i < siblings.count; ++i) {
+      displayBranches[[branches indexOfObject:siblings[i]]] = ordered[i];
+    }
+  }
+  NSUInteger projectedTipCount = 0;
+  for (GIBranch* branch in rankedBranches) {
+    if (branch.mainLine.virtual && owningBranches[@(branch.tipNode.commit.autoIncrementID)] && (owningBranches[@(branch.tipNode.commit.autoIncrementID)] != branch)) {
+      ++projectedTipCount;
+    }
+  }
+  // Ancestor projections also share the top rows with remote tips.
+  // Budget up to three cells each (tip plus multiline-label padding). The
+  // final empty-column pass removes any capacity that is not actually used.
+  CGFloat trunkOrigin = 1 + satellites.count + 3 * projectedTipCount;
+  NSUInteger trunk = 0;
+  for (GIBranch* branch in displayBranches) {
+    branch.mainLine.x = trunkOrigin + trunk++ * spacing;
+  }
+  for (NSNumber* key in owningBranches) {
+    owners[key] = @(owningBranches[key].mainLine.x);
   }
   void (^reserve)(CGFloat, NSUInteger) = ^(CGFloat lane, NSUInteger layer) {
     NSNumber* key = @(lane);
@@ -613,10 +658,25 @@
     }
   }
 
-  // Multiple distinct reference rows need an extra tip cell on either side.
+  // A ref whose commit already belongs to another first-parent trunk
+  // only needs a nearby projected tip, not a separate far-away trunk column.
+  NSMutableDictionary<NSNumber*, GCHistoryCommit*>* projectedTipAnchors = [NSMutableDictionary dictionary];
+  for (GIBranch* branch in rankedBranches) {
+    GCHistoryCommit* tip = branch.tipNode.commit;
+    NSNumber* owner = owners[@(tip.autoIncrementID)];
+    if (branch.mainLine.virtual && owner && (owningBranches[@(tip.autoIncrementID)] != branch)) {
+      projectedTipAnchors[@(tip.autoIncrementID)] = tip;
+    }
+  }
+
+  // Multiple distinct reference rows need one extra cell between tips.
   // A local name and its upstream share one row in compact mode.
   NSMutableSet<NSNumber*>* titlePaddingColumns = [NSMutableSet set];
-  for (GIBranch* branch in branches) {
+  NSMutableSet<NSNumber*>* multilineTipCommits = [NSMutableSet set];
+  for (GIBranch* branch in rankedBranches) {
+    if (![branches containsObject:branch] && !projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
+      continue;
+    }
     NSMutableSet<NSString*>* displayedUpstreams = [NSMutableSet set];
     NSUInteger rows = branch.localBranches.count + branch.tags.count;
     for (GCHistoryLocalBranch* local in branch.localBranches) {
@@ -630,10 +690,12 @@
       }
     }
     if (rows > 1) {
+      [multilineTipCommits addObject:@(branch.tipNode.commit.autoIncrementID)];
+      if (projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
+        continue;
+      }
       reserve(branch.mainLine.x - 1, branch.tipNode.layer.index);
-      reserve(branch.mainLine.x + 1, branch.tipNode.layer.index);
       [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
-      [titlePaddingColumns addObject:@(branch.mainLine.x + 1)];
     }
   }
 
@@ -667,8 +729,61 @@
   // Allocate a whole path at once. Reuse a lane when its previous path ends,
   // instead of pushing that lane and every following path farther right.
   NSMutableArray<GILine*>* lines = [NSMutableArray array];
+  NSMutableArray<NSArray<GIBranch*>*>* sideGroups = [NSMutableArray array];
+  NSMutableSet<GIBranch*>* relatedSatellites = [NSMutableSet set];
+  for (GIBranch* branch in rankedBranches) {
+    GCHistoryCommit* anchor = projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)];
+    if (anchor) {
+      [sideGroups addObject:@[ branch ]];
+    }
+  }
+  for (NSArray<GIBranch*>* group in satelliteGroups) {
+    if (group.count > 1) {
+      [relatedSatellites addObjectsFromArray:group];
+    }
+    NSMutableArray<GIBranch*>* remaining = [NSMutableArray array];
+    for (GIBranch* branch in group) {
+      if (!projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
+        [remaining addObject:branch];
+      }
+    }
+    if (remaining.count) {
+      [sideGroups addObject:remaining];
+    }
+  }
+  BOOL (^joinsAncestorFan)(GCHistoryCommit*) = ^BOOL(GCHistoryCommit* anchor) {
+    GIBranch* owner = owningBranches[@(anchor.autoIncrementID)];
+    NSUInteger youngest = 0;
+    NSUInteger oldest = NSUIntegerMax;
+    for (GIBranch* branch in branches) {
+      GCHistoryCommit* tip = projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)];
+      if (tip && owningBranches[@(tip.autoIncrementID)] == owner) {
+        NSUInteger length = [lengths[@(tip.autoIncrementID)] unsignedIntegerValue];
+        oldest = MIN(oldest, length);
+        youngest = MAX(youngest, length);
+      }
+    }
+    NSUInteger attachment = [lengths[@(anchor.autoIncrementID)] unsignedIntegerValue];
+    NSUInteger trunkTip = [lengths[@(owner.tipNode.commit.autoIncrementID)] unsignedIntegerValue];
+    // A direct continuation of the trunk tip also belongs inside its older
+    // virtual refs, even when only one such marker is displayed.
+    return (oldest < youngest && attachment >= oldest && attachment <= youngest) ||
+        (oldest != NSUIntegerMax && attachment == trunkTip);
+  };
+  // Order real side paths and virtual prefixes by their attachment to shared
+  // history. Older projected refs must not push a newer fork to the outside.
+  [sideGroups sortUsingComparator:^NSComparisonResult(NSArray<GIBranch*>* a, NSArray<GIBranch*>* b) {
+    GCHistoryCommit* first = a.firstObject.tipNode.commit;
+    GCHistoryCommit* second = b.firstObject.tipNode.commit;
+    first = projectedTipAnchors[@(first.autoIncrementID)] ?: satelliteAnchors[@(first.autoIncrementID)];
+    second = projectedTipAnchors[@(second.autoIncrementID)] ?: satelliteAnchors[@(second.autoIncrementID)];
+    NSComparisonResult result = [lengths[@(second.autoIncrementID)] compare:lengths[@(first.autoIncrementID)]];
+    return result == NSOrderedSame ? [@([rankedBranches indexOfObject:a.firstObject]) compare:@([rankedBranches indexOfObject:b.firstObject])] : result;
+  }];
   for (GIBranch* branch in branches) {
-    [lines addObject:branch.mainLine];
+    if (!projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
+      [lines addObject:branch.mainLine];
+    }
   }
   NSMutableArray<GILine*>* integrations = [NSMutableArray array];
   NSMutableArray<GILine*>* features = [NSMutableArray array];
@@ -698,17 +813,33 @@
   }
   // Establish merge corridors before fitting optional spin-offs beside them.
   [lines addObjectsFromArray:integrations];
-  for (NSArray<GIBranch*>* group in satelliteGroups) {
+  // Place the waiting prefixes of these integrations before optional virtual
+  // markers, so the markers can remain outside the actual merge connections.
+  NSMutableArray<GILine*>* laterContinuations = [NSMutableArray array];
+  for (GILine* line in continuations) {
+    GINode* child = line.nodes.firstObject;
+    if ([integrations containsObject:child.primaryLine]) {
+      [lines addObject:line];
+    } else {
+      [laterContinuations addObject:line];
+    }
+  }
+  for (NSArray<GIBranch*>* group in sideGroups) {
     for (GIBranch* branch in group) {
-      [lines addObject:branch.mainLine];
+      if (![lines containsObject:branch.mainLine]) {
+        [lines addObject:branch.mainLine];
+      }
     }
   }
   [lines addObjectsFromArray:features];
-  [lines addObjectsFromArray:continuations];
+  [lines addObjectsFromArray:laterContinuations];
   NSMutableSet<GILine*>* positionedLines = [NSMutableSet set];
   for (GILine* line in lines) {
     GINode* tipNode = line.nodes.firstObject;
-    GCHistoryCommit* satelliteAnchor = line.branchMainLine ? satelliteAnchors[@(tipNode.commit.autoIncrementID)] : nil;
+    GCHistoryCommit* projectedTipAnchor = line.branchMainLine ? projectedTipAnchors[@(tipNode.commit.autoIncrementID)] : nil;
+    GCHistoryCommit* satelliteAnchor = projectedTipAnchor ?: (line.branchMainLine ? satelliteAnchors[@(tipNode.commit.autoIncrementID)] : nil);
+    BOOL ancestorFan = projectedTipAnchor || (satelliteAnchor && ![relatedSatellites containsObject:line.branch] && joinsAncestorFan(satelliteAnchor));
+    BOOL projectedLabelPadding = projectedTipAnchor && [multilineTipCommits containsObject:@(tipNode.commit.autoIncrementID)];
     if (line.branchMainLine && !satelliteAnchor) {
       // The original drawing line can belong to a different branch than its
       // real commits after shared ancestry is claimed. Keep dummy waits with
@@ -787,10 +918,19 @@
       sourceLane = satelliteAttachment.x;
       preferred = sourceLane;
       spinOff = YES;
-      if (trunkLane == trunkOrigin) {
-        upper = trunkLane - 1;
+      if (!ancestorFan) {
+        if (trunkLane == trunkOrigin) {
+          upper = trunkLane - 1;
+        } else {
+          lower = trunkLane + 1;
+        }
       } else {
-        lower = trunkLane + 1;
+        // Ancestor prefixes form an ordered fan on the left of their trunk.
+        // Alternating sides here would interleave older and newer tips.
+        upper = sourceLane - 1;
+        if (projectedLabelPadding) {
+          lower = 1;
+        }
       }
       // A remote merge connecting two trunks belongs in their short merge
       // corridor, not among ordinary open topics on the outside.
@@ -819,7 +959,7 @@
     } else if (!line.branchMainLine) {
       GINode* child = line.nodes.firstObject;
       NSNumber* sourceOwner = owners[@(child.commit.autoIncrementID)];
-      CGFloat source = sourceOwner ? sourceOwner.doubleValue : child.primaryLine.x;
+      CGFloat source = sourceOwner ? sourceOwner.doubleValue : child.x;
       sourceLane = source;
       preferred = source + 1;
       NSNumber* incoming = nil;
@@ -875,9 +1015,9 @@
       }
       // Dense multi-way forks may need nested routes. Try strictly disjoint
       // routes first, then the nearest free track; never search indefinitely.
-      BOOL nested = spinOff && (distance >= searchLimit);
+      BOOL nested = (spinOff && ancestorFan) || (spinOff && (distance >= searchLimit));
       BOOL relaxSideRoom = spinOff && (distance >= 2 * searchLimit);
-      NSUInteger searchDistance = relaxSideRoom ? distance - 2 * searchLimit : (nested ? distance - searchLimit : distance);
+      NSUInteger searchDistance = relaxSideRoom ? distance - 2 * searchLimit : ((nested && !ancestorFan) ? distance - searchLimit : distance);
       CGFloat candidate = spinOff ? sourceLane + (CGFloat)(searchDistance / 2 + 1) * (searchDistance % 2 ? 1 : -1)
                                  : preferred + (CGFloat)((distance + 1) / 2) * (distance % 2 ? 1 : -1);
       if ((candidate < lower) || (candidate > upper)) {
@@ -885,6 +1025,15 @@
       }
       NSMutableIndexSet* rows = occupied[@(candidate)];
       BOOL intersects = rows && [rows intersectsIndexesInRange:range];
+      if (projectedTipAnchor && !relaxSideRoom) {
+        intersects |= [crossings[@(candidate)] intersectsIndexesInRange:range];
+      }
+      if (projectedLabelPadding) {
+        NSRange titleRow = NSMakeRange(tipNode.layer.index, 1);
+        if ([occupied[@(candidate - 1)] intersectsIndexesInRange:titleRow]) {
+          continue;
+        }
+      }
       if (needsSideRoom && spinOff && !relaxSideRoom) {
         if ((candidate - 1 < lower) || (candidate + 1 > upper) ||
             [occupied[@(candidate - 1)] intersectsIndexesInRange:sideRoomRange] ||
@@ -919,6 +1068,10 @@
     if (!line.branchMainLine || satelliteAnchor) {
       [occupied[@(lane)] addIndexesInRange:range];
     }
+    if (projectedLabelPadding) {
+      reserve(lane - 1, tipNode.layer.index);
+      [titlePaddingColumns addObject:@(lane - 1)];
+    }
     for (NSUInteger i = 1; i < line.nodes.count; ++i) {
       GINode* child = line.nodes[i - 1];
       GINode* parent = line.nodes[i];
@@ -935,15 +1088,19 @@
   // Fixed trunk spacing is an allocation aid, not permanent blank space.
   // Remove globally empty columns with an order-preserving mapping, retaining
   // the explicit padding needed by multiline reference labels.
-  NSMutableSet<NSNumber*>* usedColumns = [titlePaddingColumns mutableCopy];
+  NSMutableSet<NSNumber*>* nodeColumns = [NSMutableSet set];
   for (GINode* node in _nodes) {
-    [usedColumns addObject:@(node.x)];
+    [nodeColumns addObject:@(node.x)];
   }
+  NSMutableSet<NSNumber*>* usedColumns = [titlePaddingColumns mutableCopy];
+  [usedColumns unionSet:nodeColumns];
   NSArray<NSNumber*>* orderedColumns = [usedColumns.allObjects sortedArrayUsingSelector:@selector(compare:)];
   NSMutableDictionary<NSNumber*, NSNumber*>* compactColumns = [NSMutableDictionary dictionary];
   CGFloat column = orderedColumns.firstObject.doubleValue > 0 ? 1 : 0;
   for (NSNumber* original in orderedColumns) {
-    compactColumns[original] = @(column++);
+    compactColumns[original] = @(column);
+    // A label-only gap needs half the width of an actual graph lane.
+    column += [nodeColumns containsObject:original] ? 1.0 : 0.5;
   }
   for (GINode* node in _nodes) {
     node.x = compactColumns[@(node.x)].doubleValue;

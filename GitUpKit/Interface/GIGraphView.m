@@ -1092,7 +1092,7 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
   }
 }
 
-static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint* previousBranchCorner, GIBranch* branch, NSColor* color, GIGraphOptions options) {
+static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint* previousBranchCorner, NSMutableArray<NSValue*>* titleRowBounds, GIBranch* branch, NSColor* color, GIGraphOptions options) {
   // Cache common format for multiline string
   static NSMutableDictionary* multilineTitleAttributes = nil;
   if (multilineTitleAttributes == nil) {
@@ -1138,7 +1138,9 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
       [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:upstreamNameRange];
     }
 
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    if (!(options & kGIGraphOption_CompactLayout)) {
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    }
   }
 
   NSUInteger additionalRemotes = 0;
@@ -1155,7 +1157,9 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
   }
 
   if (additionalRemotes) {
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    if (!(options & kGIGraphOption_CompactLayout)) {
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    }
   }
 
   for (GCHistoryTag* tag in branch.tags) {
@@ -1167,7 +1171,9 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
   }
 
   if (branch.tags.count) {
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    if (!(options & kGIGraphOption_CompactLayout)) {
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    }
   }
 
   [multilineTitle endEditing];
@@ -1194,6 +1200,10 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
   // Make a transform copy to calculate rotated corner coordinates
   CGAffineTransform transform = CGAffineTransformRotate(CGAffineTransformTranslate(CGAffineTransformIdentity, x, y), radians);
 
+  // All titles have the same rotation. Compare individual glyph rows in a
+  // common unrotated space instead of treating a multiline block as one corner.
+  CGPoint titleOrigin = CGPointApplyAffineTransform(CGPointMake(x, y), CGAffineTransformMakeRotation(-radians));
+  NSUInteger previousRowCount = titleRowBounds.count;
   // Draw text and separators
   NSColor* separatorColor = [color colorWithAlphaComponent:0.6];
   CGFloat lastLineWidth = 0.0;
@@ -1230,7 +1240,18 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
 
     // Max width will be reduced if it crosses titles of the next branch
     CGFloat maxBranchTitleWidth = kMaxBranchTitleWidth;
-    if (previousBranchCorner) {
+    CGRect glyphBounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+    CGRect rowBounds = CGRectOffset(glyphBounds, titleOrigin.x + origin.x, titleOrigin.y + origin.y);
+    if (titleRowBounds) {
+      for (NSUInteger row = 0; row < previousRowCount; ++row) {
+        CGRect neighbour = [titleRowBounds[row] rectValue];
+        if ((CGRectGetMaxY(rowBounds) + 1 > CGRectGetMinY(neighbour)) &&
+            (CGRectGetMinY(rowBounds) - 1 < CGRectGetMaxY(neighbour)) &&
+            (CGRectGetMaxX(neighbour) > CGRectGetMinX(rowBounds))) {
+          maxBranchTitleWidth = MIN(maxBranchTitleWidth, MAX(0, CGRectGetMinX(neighbour) - titleOrigin.x - origin.x - 2));
+        }
+      }
+    } else if (previousBranchCorner) {
       // Calculate the bottom-right coordinates for current line in rotated context
       CGPoint currentTitleCorner = CGPointMake(origin.x + lineWidth, origin.y - descent);
       CGPoint rotatedTitleCorner = CGPointApplyAffineTransform(currentTitleCorner, transform);
@@ -1256,10 +1277,16 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
       CTLineDraw(line, context);
     } else {
       CTLineRef drawLine = CTLineCreateTruncatedLine(line, maxBranchTitleWidth, kCTLineTruncationEnd, ellipsisToken);
-      CTLineDraw(drawLine, context);
-      CFRelease(drawLine);
+      if (drawLine) {
+        CTLineDraw(drawLine, context);
+        CFRelease(drawLine);
+      }
     }
 
+    if (titleRowBounds && maxBranchTitleWidth > 0) {
+      rowBounds.size.width = MIN(rowBounds.size.width, maxBranchTitleWidth);
+      [titleRowBounds addObject:[NSValue valueWithRect:rowBounds]];
+    }
     // Remember last line width for the next separator below
     lastLineWidth = MIN(lineWidth, maxBranchTitleWidth);
   }
@@ -1603,8 +1630,10 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
       CTLineDraw(line, context);
     } else {
       CTLineRef drawLine = CTLineCreateTruncatedLine(line, kSelectedLabelMaxWidth, kCTLineTruncationEnd, token);
-      CTLineDraw(drawLine, context);
-      CFRelease(drawLine);
+      if (drawLine) {
+        CTLineDraw(drawLine, context);
+        CFRelease(drawLine);
+      }
     }
   }
 
@@ -1884,11 +1913,12 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   if (startIndex == 0) {
     // Avoid overlapping by remembering coordinates of the previous title corner
     CGPoint previousBranchCorner = CGPointMake(CGFLOAT_MAX, 0.0);
+    NSMutableArray<NSValue*>* titleRowBounds = (graphOptions & kGIGraphOption_CompactLayout) ? [NSMutableArray array] : nil;
     for (GIBranch* branch in _graph.branches.reverseObjectEnumerator) {
       GINode* node = branch.tipNode;
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
-      _DrawBranchTitle(context, x, y, &previousBranchCorner, branch, node.color, graphOptions);
+      _DrawBranchTitle(context, x, y, &previousBranchCorner, titleRowBounds, branch, node.color, graphOptions);
     }
   }
 
