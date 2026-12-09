@@ -1245,36 +1245,7 @@ static NSMutableAttributedString* _CreateBranchTitle(GIBranch* branch, NSColor* 
 }
 
 static CGSize _CompactTitleSize(GIGraph* graph) {
-  CGFloat height = 0;
-  CGFloat width = 0;
-  for (GIBranch* branch in graph.branches) {
-    // Hidden branch names are not passed, as they only shorten titles and the size must not depend on the filter
-    NSMutableAttributedString* title = _CreateBranchTitle(branch, NSColor.labelColor, graph.options, nil, NULL);
-    if (title.length) {
-      CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString((CFAttributedStringRef)title);
-      CGSize size = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRangeMake(0, title.length), NULL, CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX), NULL);
-      CGPathRef path = CGPathCreateWithRect(CGRectMake(kTitleOffsetX, kTitleOffsetY, ceil(size.width), ceil(size.height)), NULL);
-      CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, title.length), path, NULL);
-      CFArrayRef lines = CTFrameGetLines(frame);
-      for (CFIndex i = 0; i < CFArrayGetCount(lines); ++i) {
-        CTLineRef line = (CTLineRef)CFArrayGetValueAtIndex(lines, i);
-        CGPoint origin;
-        CTFrameGetLineOrigins(frame, CFRangeMake(i, 1), &origin);
-        origin.x += kTitleOffsetX + origin.y;
-        origin.y += kTitleOffsetY;
-        CGRect bounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
-        CGFloat top = (origin.x + origin.y + CGRectGetMaxX(bounds) + CGRectGetMaxY(bounds)) * M_SQRT1_2;
-        height = MAX(height, top - branch.tipNode.layer.y * kSpacingY);
-        CGFloat right = (origin.x - origin.y + CGRectGetMaxX(bounds) - CGRectGetMinY(bounds)) * M_SQRT1_2;
-        width = MAX(width, branch.tipNode.x * kSpacingX + right);
-      }
-      CFRelease(frame);
-      CGPathRelease(path);
-      CFRelease(framesetter);
-    }
-    [title release];
-  }
-  return CGSizeMake(ceil(width), ceil(height));
+  return [GICompactBranchTitles sizeFor:graph.branches];
 }
 
 // Lays out the title of the branch without the hidden branch names and returns it retained, with a NULL frame if the title is empty
@@ -2073,6 +2044,10 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
       GINode* node = branch.tipNode;
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
+      if (_graph.options & kGIGraphOption_CompactLayout) {
+        [GICompactBranchTitles drawWithContext:context x:x y:y previousRows:titleRowBounds branch:branch color:node.color];
+        continue;
+      }
       GIBranchTitleLayout* titleLayout = _BranchTitleLayout(branch, node.color, _graph.options, _hiddenBranchNames, _titleLayoutGeneration);
       _DrawBranchTitle(context, x, y, &previousBranchCorner, titleRowBounds, titleLayout, node.color, dirtyRect);
     }
