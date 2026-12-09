@@ -82,3 +82,27 @@ public final class GICompactTrunkPlacement: NSObject {
         super.init()
     }
 }
+
+/// Keeps temporary connector capacity outside the permanent local trunks.
+@objc(GICompactTrunkCorridor)
+public final class GICompactTrunkCorridor: NSObject {
+    private var first = CGFloat.greatestFiniteMagnitude
+    private var last = -CGFloat.greatestFiniteMagnitude
+
+    @objc public init(lanes: [NSNumber]) {
+        super.init()
+        for lane in lanes {
+            first = min(first, CGFloat(lane.doubleValue))
+            last = max(last, CGFloat(lane.doubleValue))
+        }
+    }
+
+    @objc public func blocksInsertion(at lane: CGFloat) -> Bool {
+        lane > first && lane <= last
+    }
+
+    @objc public func insertColumn(at lane: CGFloat) {
+        if first >= lane { first += 1 }
+        if last >= lane { last += 1 }
+    }
+}
