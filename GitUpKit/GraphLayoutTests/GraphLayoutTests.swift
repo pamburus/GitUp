@@ -430,6 +430,19 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("An isolated older local ref does not reorder a newer remote family")
+    func remoteFamilyOutsideAncestorFan() throws {
+        let notation = "z0\nd0(z0)<old> - d1 - d2 - d3 - d4 - d5<develop>\ns0(z0) - s1<stable>\na0(d2)[origin/renovate]\nf0(a0)[origin/automerge]\nr0(a0) - r1[origin/rehearsal]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let rehearsal = try x("r1", graph, history)
+            let feature = try x("f0", graph, history)
+            let commit = try #require(history.mockCommit(withName: "a0"))
+            let branch = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == commit })
+            let marker = try #require(branch.tipNode.value(forKey: "x") as? Double)
+            #expect((marker - rehearsal) * (feature - rehearsal) < 0)
+        }
+    }
+
     @Test("Hidden ancestor tips do not demand extra satellite side room")
     func hiddenAncestorTipDoesNotBlockPlacement() throws {
         let notation = "r0\nd0(r0) - d1 - d2 - d3 - d4\nf0(r0)[origin/base]\nf1(f0)[origin/topic]\ng0(f0)\nd5(d4,g0)<develop>"
@@ -468,6 +481,180 @@ struct GraphLayoutTests {
             let first = try #require(columns.min())
             let last = try #require(columns.max())
             #expect(last - first == Double(columns.count - 1))
+            for case let layer as GILayer in graph.layers {
+                let nodes = try #require(layer.nodes as? [GINode])
+                let positions = try nodes.map { try #require($0.value(forKey: "x") as? Double) }
+                #expect(Set(positions).count == positions.count)
+            }
+        }
+    }
+
+    @Test("An ancestor local tip stays near its actual commit instead of beyond a sibling")
+    func projectedLocalTipStaysNearCommit() throws {
+        let notation = "r0 - b0(r0)\nm0(b0)<main>\nf0(b0)<chore-release>\nx0(m0) - x1<topic-newer>"
+        try withGraph(notation, virtual: true) { graph, history in
+            let main = try #require((graph.branches as? [GIBranch])?.first { branch in
+                (branch.localBranches as? [GCHistoryLocalBranch])?.contains { $0.name == "main" } == true
+            })
+            let projected = try #require(main.tipNode.value(forKey: "x") as? Double)
+            let sibling = try x("f0", graph, history)
+            let actual = try x("m0", graph, history)
+            #expect(main.tipNode.isDummy)
+            #expect(projected < sibling)
+            #expect(abs(projected - actual) == 1)
+        }
+    }
+
+    @Test("Local and remote ancestor tips follow their first-parent order")
+    func ancestorTipOrder() throws {
+        let notation = "r0 - a1(r0)<old-one> - a2<old-two> - a3<main> - a4[origin/main] - a5<topic-newer>"
+        try withGraph(notation, virtual: true) { graph, history in
+            func tip(_ name: String) throws -> Double {
+                let commit = try #require(history.mockCommit(withName: name))
+                let branch = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == commit })
+                return try #require(branch.tipNode.value(forKey: "x") as? Double)
+            }
+            let positions = try ["a1", "a2", "a3", "a4", "a5"].map(tip)
+            for pair in zip(positions, positions.dropFirst()) {
+                #expect(pair.1 - pair.0 == 1)
+            }
+        }
+    }
+
+    @Test("A two-row ancestor tip reserves half an extra cell")
+    func ancestorLabelPaddingIsCompact() throws {
+        try withGraph("r0 - a1(r0)<main> - a2[origin/main]{v1} - a3<topic>", virtual: true) { graph, history in
+            let tips = try ["a1", "a2", "a3"].map { name in
+                let commit = try #require(history.mockCommit(withName: name))
+                let branch = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == commit })
+                return try #require(branch.tipNode.value(forKey: "x") as? Double)
+            }
+            #expect(tips[0] < tips[1] && tips[1] < tips[2])
+            #expect(tips[2] - tips[0] == 2.5)
+        }
+    }
+
+    @Test("A real remote path stays beside the ancestor tips around its fork")
+    func realRemotePathInterleavesWithAncestorTips() throws {
+        let notation = "r0 - a1(r0)<old-one> - a2<old-two> - a3 - a4<main> - a5[origin/main] - a6<topic>\nf0(a3) - f1[origin/feature]"
+        try withGraph(notation, virtual: true) { graph, history in
+            func tip(_ name: String) throws -> Double {
+                let commit = try #require(history.mockCommit(withName: name))
+                let branch = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == commit })
+                return try #require(branch.tipNode.value(forKey: "x") as? Double)
+            }
+            let feature = try x("f1", graph, history)
+            let main = try tip("a4")
+            let old = try tip("a2")
+            #expect(feature < main)
+            #expect(feature > old)
+            #expect(main - feature == 1)
+        }
+    }
+
+    @Test("Sibling local topics follow their fork order, not exclusive path length")
+    func siblingLocalTopicsFollowForkOrder() throws {
+        let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(a2) - f1 - f2<older-topic>\ng0(a3)<newer-topic>"
+        try withGraph(notation, virtual: true) { graph, history in
+            let newer = try x("g0", graph, history)
+            let older = try x("f2", graph, history)
+            let main = try x("a8", graph, history)
+            #expect(newer < older)
+            #expect(main < newer)
+        }
+    }
+
+    @Test("A clear title row is not clipped by a neighbouring two-row tip")
+    func clearTitleRowRendersFully() throws {
+        try withGraph("r0 - a1(r0)<renovate-digest>{wt/theme-names} - a2<security>{v0.9.1} - a3<topic>", virtual: true) { graph, history in
+            let first = try #require(history.mockCommit(withName: "a1"))
+            let second = try #require(history.mockCommit(withName: "a2"))
+            let left = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == first })
+            let right = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == second })
+            left.tipNode.setValue(10.0, forKey: "x")
+            right.tipNode.setValue(11.5, forKey: "x")
+            for case let branch as GIBranch in graph.branches where branch !== left && branch !== right {
+                branch.tipNode.setValue(1001.0, forKey: "x")
+            }
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1600, height: 1000))
+            view.graph = graph
+            func render() throws -> NSBitmapImageRep {
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                return bitmap
+            }
+            let crowded = try render()
+            right.tipNode.setValue(1000.0, forKey: "x")
+            let isolated = try render()
+            let base = view.position(for: left.tipNode)
+            let scaleX = Double(isolated.pixelsWide) / view.bounds.width
+            let scaleY = Double(isolated.pixelsHigh) / view.bounds.height
+            var mismatches = 0
+            // Inspect the end of the lower title row, which has clear space
+            // even though the neighbouring tip has a taller title block.
+            for dx in 35..<95 {
+                for normal in 7..<28 {
+                    let px = Int((base.x + Double(dx)) * scaleX)
+                    let py = isolated.pixelsHigh - 1 - Int((base.y + Double(dx + normal)) * scaleY)
+                    guard px >= 0, py >= 0, px < isolated.pixelsWide, py < isolated.pixelsHigh else { continue }
+                    let expected = try #require(isolated.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB))
+                    let actual = try #require(crowded.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB))
+                    if abs(expected.redComponent - actual.redComponent) + abs(expected.greenComponent - actual.greenComponent) + abs(expected.blueComponent - actual.blueComponent) > 0.1 {
+                        mismatches += 1
+                    }
+                }
+            }
+            #expect(mismatches < 5)
+        }
+    }
+
+    @Test("An old local marker stays outside a newer fork and merge waiting path")
+    func oldMarkerOutsideNewerPaths() throws {
+        let notation = "r0<master>\ns0(r0) - s1 - s2 - s3 - s4 - s5 - s6<stable>\nd0(r0) - d1\nm0(d1,s0)\nd2(d1,m0) - d3 - d4 - d5 - d6 - d7 - d8 - d9<develop>\nf0(d9)[origin/topic]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let root = try #require(history.mockCommit(withName: "r0"))
+            let marker = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == root })
+            let master = try #require(marker.tipNode.value(forKey: "x") as? Double)
+            let feature = try x("f0", graph, history)
+            let develop = try x("d9", graph, history)
+            #expect(master < feature && feature < develop)
+            let merge = try #require(history.mockCommit(withName: "m0"))
+            let incoming = try #require(history.mockCommit(withName: "s0"))
+            var waitingCount = 0
+            for case let line as GILine in graph.lines {
+                let nodes = try #require(line.nodes as? [GINode])
+                if nodes.first?.commit == merge && nodes.contains(where: { !$0.isDummy && $0.commit == incoming }) {
+                    for node in nodes where node.isDummy {
+                        let waiting = try #require(node.value(forKey: "x") as? Double)
+                        waitingCount += 1
+                        #expect(master < waiting)
+                    }
+                }
+            }
+            #expect(waitingCount > 0)
+        }
+    }
+
+    @Test("A long virtual marker stays outside newer side-path connections")
+    func longMarkerAvoidsSidePathCrossings() throws {
+        let notation = "r0<master> - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<develop>\nf0(a3) - f1[origin/topic]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let root = try #require(history.mockCommit(withName: "r0"))
+            let marker = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit == root })
+            let master = try #require(marker.tipNode.value(forKey: "x") as? Double)
+            let topic = try x("f1", graph, history)
+            let trunk = try x("a8", graph, history)
+            #expect(master < topic && topic < trunk)
+        }
+    }
+
+    @Test("Local ancestor projections leave capacity for remote tips")
+    func projectedLocalsDoNotExhaustRemoteSpace() throws {
+        let notation = "r0<base> - a1(r0)<old-one> - a2<old-two> - a3<main> - a4 - a5<topic-newer>\nf0(r0)[origin/topic]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let topic = try x("f0", graph, history)
+            let trunk = try x("a5", graph, history)
+            #expect(topic < trunk)
             for case let layer as GILayer in graph.layers {
                 let nodes = try #require(layer.nodes as? [GINode])
                 let positions = try nodes.map { try #require($0.value(forKey: "x") as? Double) }
