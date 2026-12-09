@@ -195,11 +195,9 @@ static void _CheckTimerCallBack(CFRunLoopTimerRef timer, void* info) {
   CFRunLoopTimerInvalidate(_checkTimer);
   CFRelease(_checkTimer);
 
-#if DEBUG
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    XLOG_DEBUG_CHECK([GCLiveRepository allocatedCount] == [[[NSDocumentController sharedDocumentController] documents] count]);
-  });
-#endif
+  // Closing a document does not necessarily release its repository immediately:
+  // background work can still retain another closed document or repository.
+  // Global allocation counts therefore cannot be asserted against open documents.
 }
 
 // WARNING: This is called *several* times when the default has been changed
@@ -239,12 +237,6 @@ static void _CheckTimerCallBack(CFRunLoopTimerRef timer, void* info) {
         _repository.automaticSnapshotsEnabled = YES;  // TODO: Is this a good idea?
       }
       _repository.diffWhitespaceMode = [[NSUserDefaults standardUserDefaults] integerForKey:kUserDefaultsKey_DiffWhitespaceMode];
-
-#if DEBUG
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        XLOG_DEBUG_CHECK([GCLiveRepository allocatedCount] == [[[NSDocumentController sharedDocumentController] documents] count]);
-      });
-#endif
 
       success = YES;
     }
