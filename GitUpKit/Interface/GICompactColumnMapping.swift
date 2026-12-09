@@ -20,3 +20,21 @@ public final class GICompactColumnMapping: NSObject {
         super.init()
     }
 }
+
+/// Makes one lane of room while preserving the order of graph and label columns.
+@objc(GICompactColumnInsertion)
+public final class GICompactColumnInsertion: NSObject {
+    @objc public let columns: [NSNumber: NSNumber]
+    @objc public let paddingColumns: Set<NSNumber>
+
+    @objc public init(insertion: CGFloat, columns: Set<NSNumber>, paddingColumns: Set<NSNumber>) {
+        var mapping: [NSNumber: NSNumber] = [:]
+        for column in columns.union(paddingColumns) {
+            let lane = column.doubleValue
+            mapping[column] = NSNumber(value: lane >= insertion ? lane + 1 : lane)
+        }
+        self.columns = mapping
+        self.paddingColumns = Set(paddingColumns.compactMap { mapping[$0] })
+        super.init()
+    }
+}
