@@ -3,6 +3,35 @@ import Foundation
 /// Inspects paths and connector geometry without changing graph state.
 @objc(GICompactPathAnalysis)
 public final class GICompactPathAnalysis: NSObject {
+    /// Scores the gaps between endpoint lanes without moving graph coordinates.
+    /// Equal crossing counts prefer the shortest departure, retaining the first
+    /// candidate when both scores tie.
+    @objc public static func connectorInsertionLane(
+        from source: CGPoint,
+        to destination: CGPoint,
+        crossingCount: (GICompactConnectorRoute) -> UInt
+    ) -> CGFloat {
+        let lower = min(source.x, destination.x)
+        let upper = max(source.x, destination.x)
+        var lane = floor((lower + upper) / 2) + 1
+        var bestCrossings = UInt.max
+        var bestDeparture = CGFloat.greatestFiniteMagnitude
+        var candidate = floor(lower) + 1
+        while candidate <= upper {
+            let x = candidate - 0.5
+            let route = GICompactConnectorRoute(source: source, destination: destination, lane: x)
+            let count = crossingCount(route)
+            let departure = abs(x - source.x)
+            if count < bestCrossings || (count == bestCrossings && departure < bestDeparture) {
+                bestCrossings = count
+                bestDeparture = departure
+                lane = candidate
+            }
+            candidate += 1
+        }
+        return lane
+    }
+
     /// Counts only proper crossings. Shared endpoints, collinear overlaps and
     /// orientation products within the existing tolerance do not block a route.
     @objc(segmentsCrossFrom:to:from:to:)

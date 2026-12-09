@@ -833,16 +833,10 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     if (!pure || !outside) continue;
     GIConnectorObstacle* obstacles = (GIConnectorObstacle*)obstacleData.mutableBytes;
     NSUInteger obstacleCount = obstacleData.length / sizeof(GIConnectorObstacle);
-    CGFloat lane = floor((lower + upper) / 2) + 1;
-    NSUInteger bestCrossings = NSUIntegerMax;
-    CGFloat bestDeparture = CGFLOAT_MAX;
-    // Evaluate gaps before inserting a column. Half-cell coordinates identify
-    // the same lane order without mutating existing positions for each trial.
-    for (CGFloat candidate = floor(lower) + 1; candidate <= upper; ++candidate) {
-      CGFloat x = candidate - 0.5;
-      GICompactConnectorRoute* candidateRoute = [[GICompactConnectorRoute alloc] initWithSource:CGPointMake(source.x, source.layer.y)
-                                                                                destination:CGPointMake(destination.x, destination.layer.y)
-                                                                                       lane:x];
+    // Score half-cell gaps before inserting a column into the existing layout.
+    CGFloat lane = [GICompactPathAnalysis connectorInsertionLaneFrom:CGPointMake(source.x, source.layer.y)
+                                                                 to:CGPointMake(destination.x, destination.layer.y)
+                                                      crossingCount:^NSUInteger(GICompactConnectorRoute* candidateRoute) {
       CGPoint route[4] = { candidateRoute.source, candidateRoute.departure, candidateRoute.arrival, candidateRoute.destination };
       NSUInteger count = 0;
       for (NSUInteger i = 0; i < obstacleCount; ++i) {
@@ -851,13 +845,8 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
           if ([GICompactPathAnalysis segmentsCrossFrom:route[j] to:route[j + 1] from:obstacles[i].start to:obstacles[i].end]) ++count;
         }
       }
-      CGFloat departure = fabs(x - source.x);
-      if (count < bestCrossings || (count == bestCrossings && departure < bestDeparture)) {
-        bestCrossings = count;
-        bestDeparture = departure;
-        lane = candidate;
-      }
-    }
+      return count;
+    }];
     // Temporary routing must not expand the permanent trunk corridor. Its
     // existing lanes are reused; new capacity belongs outside those trunks.
     if (lane > firstLocalTrunk && lane <= lastLocalTrunk) continue;

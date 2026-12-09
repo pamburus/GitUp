@@ -15,6 +15,39 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift connector lane search prefers fewer crossings before shorter departure", arguments: [false, true])
+    func swiftConnectorLaneSearchPreservesPriority(reverse: Bool) {
+        let source = CGPoint(x: reverse ? 8 : 0, y: 0)
+        let destination = CGPoint(x: reverse ? 0 : 8, y: 12)
+        var visited: [CGFloat] = []
+        let nearest = GICompactPathAnalysis.connectorInsertionLane(from: source, to: destination) { route in
+            visited.append(route.departure.x)
+            return 0
+        }
+        #expect(nearest == (reverse ? 8 : 1))
+        #expect(visited == [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5])
+        let fewerCrossings = GICompactPathAnalysis.connectorInsertionLane(from: source, to: destination) { route in
+            abs(route.departure.x - 3.5) < 0.000001 ? 0 : 1
+        }
+        #expect(fewerCrossings == 4)
+    }
+
+    @Test("Swift connector lane search preserves fractional bounds and empty fallback")
+    func swiftConnectorLaneSearchPreservesBounds() {
+        var visited: [CGFloat] = []
+        let lane = GICompactPathAnalysis.connectorInsertionLane(from: CGPoint(x: -1.5, y: 0), to: CGPoint(x: 1.5, y: 5)) { route in
+            visited.append(route.departure.x)
+            return 0
+        }
+        #expect(lane == -1)
+        #expect(visited == [-1.5, -0.5, 0.5])
+        let fallback = GICompactPathAnalysis.connectorInsertionLane(from: CGPoint(x: 0.1, y: 0), to: CGPoint(x: 0.2, y: 1)) { _ in
+            Issue.record("An empty candidate range must not score a route")
+            return 0
+        }
+        #expect(fallback == 1)
+    }
+
     @Test("Swift connector routes preserve adjacent bend spans", arguments: [false, true], [2.0, 12.0])
     func swiftConnectorRoutePreservesBends(reverse: Bool, height: Double) throws {
         let source = CGPoint(x: reverse ? 8 : 0, y: 3)
