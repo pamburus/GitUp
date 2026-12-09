@@ -614,12 +614,10 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   NSMutableDictionary<NSNumber*, NSNumber*>* owners = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* occupied = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* crossings = [NSMutableDictionary dictionary];
-  NSUInteger projectedTipCount = 0;
-  for (GIBranch* branch in rankedBranches) {
-    if (branch.mainLine.virtual && owningBranches[@(branch.tipNode.commit.autoIncrementID)] && (owningBranches[@(branch.tipNode.commit.autoIncrementID)] != branch)) {
-      ++projectedTipCount;
-    }
-  }
+  GICompactTipClassification* tipClassification = [[GICompactTipClassification alloc] initWithRankedBranches:rankedBranches owningBranches:owningBranches];
+  NSUInteger projectedTipCount = tipClassification.projectedTipCount;
+  NSDictionary<NSNumber*, GCHistoryCommit*>* projectedTipAnchors = tipClassification.projectedTipAnchors;
+  NSSet<NSNumber*>* multilineTipCommits = tipClassification.multilineTipCommits;
   // Ancestor projections also share the top rows with remote tips.
   // Budget up to three cells each (tip plus multiline-label padding). The
   // final empty-column pass removes any capacity that is not actually used.
@@ -648,42 +646,15 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     }
   }
 
-  // A ref whose commit already belongs to another first-parent trunk
-  // only needs a nearby projected tip, not a separate far-away trunk column.
-  NSMutableDictionary<NSNumber*, GCHistoryCommit*>* projectedTipAnchors = [NSMutableDictionary dictionary];
-  for (GIBranch* branch in rankedBranches) {
-    GCHistoryCommit* tip = branch.tipNode.commit;
-    NSNumber* owner = owners[@(tip.autoIncrementID)];
-    if (branch.mainLine.virtual && owner && (owningBranches[@(tip.autoIncrementID)] != branch)) {
-      projectedTipAnchors[@(tip.autoIncrementID)] = tip;
-    }
-  }
-
-  // Multiple distinct reference rows need one extra cell between tips.
-  // A local name and its upstream share one row in compact mode.
+  // Reserve label padding only for multiline tips on their own trunk.
   NSMutableSet<NSNumber*>* titlePaddingColumns = [NSMutableSet set];
-  NSMutableSet<NSNumber*>* multilineTipCommits = [NSMutableSet set];
   for (GIBranch* branch in rankedBranches) {
-    NSMutableSet<NSString*>* displayedUpstreams = [NSMutableSet set];
-    NSUInteger rows = branch.localBranches.count + branch.tags.count;
-    for (GCHistoryLocalBranch* local in branch.localBranches) {
-      if (local.upstream) {
-        [displayedUpstreams addObject:local.upstream.fullName];
-      }
+    NSNumber* key = @(branch.tipNode.commit.autoIncrementID);
+    if (![multilineTipCommits containsObject:key] || projectedTipAnchors[key] || ![branches containsObject:branch]) {
+      continue;
     }
-    for (GCHistoryRemoteBranch* remote in branch.remoteBranches) {
-      if (![displayedUpstreams containsObject:remote.fullName]) {
-        ++rows;
-      }
-    }
-    if (rows > 1) {
-      [multilineTipCommits addObject:@(branch.tipNode.commit.autoIncrementID)];
-      if (projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)] || ![branches containsObject:branch]) {
-        continue;
-      }
-      reserve(branch.mainLine.x - 1, branch.tipNode.layer.index);
-      [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
-    }
+    reserve(branch.mainLine.x - 1, branch.tipNode.layer.index);
+    [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
   }
 
   // Keep remote paths with shared exclusive ancestry together, so their
