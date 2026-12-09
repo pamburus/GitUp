@@ -31,6 +31,40 @@ struct GraphLayoutTests {
         #expect(abs(separate.x(atRow: 1) - 3) < 0.000001)
     }
 
+    @Test("Swift bend planner preserves complete compact span plans", arguments: [0, 1, 2, 3], [-1.0, 1.0])
+    func swiftCurvePlannerPreservesPlans(fixture: Int, direction: Double) throws {
+        let notations = [
+            "a0 - a1 - a2<main>",
+            "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>",
+            "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8 - a9 - a10 - a11 - a12<main>\nf0(r0) - f1 - f2 - f3\nm0(a11,f3)\nm1(a12,f3,m0)<topic>\ng0(r0)<outer>",
+            "a0 - a1 - a2 - a3 - a4 - a5<main>\nm1(a5,a1)<topic>\nf0(a2) - f1[origin/topic]"
+        ]
+        try withGraph(notations[fixture]) { graph, _ in
+            let nodes = try #require(graph.nodes as? [GINode])
+            for node in nodes { node.setValue(20 + direction * node.x, forKey: "x") }
+            let view = GIGraphView(frame: .zero)
+            view.graph = graph
+            let rendered = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let lines = try #require(graph.lines as? [GILine])
+            let planner = GICompactCurvePlanner(graph: graph)
+            for line in lines {
+                #expect(planner.spans(for: line) == rendered[NSValue(nonretainedObject: line)])
+            }
+            let signature = lines.map { line in
+                planner.spans(for: line).map { value in
+                    "\(value.rangeValue.location):\(value.rangeValue.length)"
+                }.joined(separator: ",")
+            }.joined(separator: "|")
+            let expected = [
+                "0:1,1:1",
+                "0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1|0:7,7:1",
+                "0:11,11:2|0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1|0:2,2:1,3:1,4:1,5:7,12:1|0:1,1:1|0:1",
+                "0:1,1:1,2:1,3:1,4:1,5:1|0:1,1:1,2:2|0:1,1:3,4:1"
+            ]
+            #expect(signature == expected[fixture])
+        }
+    }
+
     private func sideGroups(for graph: GIGraph) throws -> GICompactSideGroups {
         let branches = try #require(graph.branches as? [GIBranch])
         let ranking = GICompactBranchRanking(branches: branches)
