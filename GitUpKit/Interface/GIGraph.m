@@ -613,6 +613,54 @@
     }
   }
 
+  // Multiple distinct reference rows need an extra tip cell on either side.
+  // A local name and its upstream share one row in compact mode.
+  for (GIBranch* branch in branches) {
+    NSMutableSet<NSString*>* displayedUpstreams = [NSMutableSet set];
+    NSUInteger rows = branch.localBranches.count + branch.tags.count;
+    for (GCHistoryLocalBranch* local in branch.localBranches) {
+      if (local.upstream) {
+        [displayedUpstreams addObject:local.upstream.fullName];
+      }
+    }
+    for (GCHistoryRemoteBranch* remote in branch.remoteBranches) {
+      if (![displayedUpstreams containsObject:remote.fullName]) {
+        ++rows;
+      }
+    }
+    if (rows > 1) {
+      reserve(branch.mainLine.x - 1, branch.tipNode.layer.index);
+      reserve(branch.mainLine.x + 1, branch.tipNode.layer.index);
+    }
+  }
+
+  // Keep remote paths with shared exclusive ancestry together, so their
+  // sibling tips can use the two sides of that path before unrelated topics.
+  NSMutableDictionary<NSNumber*, NSNumber*>* remoteFamilies = [NSMutableDictionary dictionary];
+  NSMutableArray<NSMutableArray<GIBranch*>*>* satelliteGroups = [NSMutableArray array];
+  for (GIBranch* branch in satellites) {
+    GCHistoryCommit* commit = branch.tipNode.commit;
+    NSMutableArray<NSNumber*>* path = [NSMutableArray array];
+    NSNumber* family = nil;
+    while (commit && !owners[@(commit.autoIncrementID)]) {
+      NSNumber* key = @(commit.autoIncrementID);
+      family = remoteFamilies[key];
+      if (family) {
+        break;
+      }
+      [path addObject:key];
+      commit = commit.parents.firstObject;
+    }
+    if (!family) {
+      family = @(satelliteGroups.count);
+      [satelliteGroups addObject:[NSMutableArray array]];
+    }
+    for (NSNumber* key in path) {
+      remoteFamilies[key] = family;
+    }
+    [satelliteGroups[family.unsignedIntegerValue] addObject:branch];
+  }
+
   // Allocate a whole path at once. Reuse a lane when its previous path ends,
   // instead of pushing that lane and every following path farther right.
   NSMutableArray<GILine*>* lines = [NSMutableArray array];
@@ -647,11 +695,14 @@
   }
   // Establish merge corridors before fitting optional spin-offs beside them.
   [lines addObjectsFromArray:integrations];
-  for (GIBranch* branch in satellites) {
-    [lines addObject:branch.mainLine];
+  for (NSArray<GIBranch*>* group in satelliteGroups) {
+    for (GIBranch* branch in group) {
+      [lines addObject:branch.mainLine];
+    }
   }
   [lines addObjectsFromArray:features];
   [lines addObjectsFromArray:continuations];
+  NSMutableSet<GILine*>* positionedLines = [NSMutableSet set];
   for (GILine* line in lines) {
     GINode* tipNode = line.nodes.firstObject;
     GCHistoryCommit* satelliteAnchor = line.branchMainLine ? satelliteAnchors[@(tipNode.commit.autoIncrementID)] : nil;
@@ -668,7 +719,20 @@
           reserve(lane, node.layer.index);
         }
       }
+      [positionedLines addObject:line];
       continue;
+    }
+    GINode* satelliteAttachment = satelliteAnchor ? MAP_COMMIT_TO_NODE(satelliteAnchor) : nil;
+    if (satelliteAnchor) {
+      // Attach to the nearest already positioned shared path, which can be
+      // another remote branch rather than the original local trunk.
+      for (GINode* node in line.nodes) {
+        if (!node.dummy && (owners[@(node.commit.autoIncrementID)] ||
+            ((node.primaryLine != line) && [positionedLines containsObject:node.primaryLine]))) {
+          satelliteAttachment = node;
+          break;
+        }
+      }
     }
     NSMutableArray<GINode*>* path = [NSMutableArray array];
     NSUInteger start = NSNotFound;
@@ -676,7 +740,7 @@
     BOOL reachedTrunk = NO;
     CGFloat sharedLane = 0;
     for (GINode* node in line.nodes) {
-      if (satelliteAnchor && !node.dummy && owners[@(node.commit.autoIncrementID)]) {
+      if (satelliteAnchor && !node.dummy && (reachedTrunk || (node == satelliteAttachment))) {
         reachedTrunk = YES;
         sharedLane = node.x;
       }
@@ -696,19 +760,58 @@
     if (!path.count) {
       continue;
     }
+    BOOL needsSideRoom = NO;
+    NSRange sideRoomRange = NSMakeRange(0, 0);
+    if (satelliteAnchor) {
+      for (GINode* node in path) {
+        if (!node.dummy && (node != tipNode) && satelliteAnchors[@(node.commit.autoIncrementID)] &&
+            (node.commit.children.count > 1)) {
+          needsSideRoom = YES;
+          // Sibling tips only need space above this shared fork, not beside
+          // the entire older first-parent history below it.
+          sideRoomRange = NSMakeRange(tipNode.layer.index, node.layer.index - tipNode.layer.index);
+          break;
+        }
+      }
+    }
     CGFloat preferred = line.x;
     CGFloat lower = 0;
     CGFloat upper = CGFLOAT_MAX;
     BOOL spinOff = NO;
     CGFloat sourceLane = 0;
     if (satelliteAnchor) {
-      sourceLane = [owners[@(satelliteAnchor.autoIncrementID)] doubleValue];
+      CGFloat trunkLane = [owners[@(satelliteAnchor.autoIncrementID)] doubleValue];
+      sourceLane = satelliteAttachment.x;
       preferred = sourceLane;
       spinOff = YES;
-      if (sourceLane == trunkOrigin) {
-        upper = sourceLane - 1;
+      if (trunkLane == trunkOrigin) {
+        upper = trunkLane - 1;
       } else {
-        lower = sourceLane + 1;
+        lower = trunkLane + 1;
+      }
+      // A remote merge connecting two trunks belongs in their short merge
+      // corridor, not among ordinary open topics on the outside.
+      NSNumber* incoming = nil;
+      for (GINode* node in path) {
+        if (!node.dummy) {
+          for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
+            NSNumber* parentLane = owners[@([node.commit.parents[i] autoIncrementID])];
+            if (parentLane && (parentLane.doubleValue != trunkLane)) {
+              incoming = parentLane;
+              break;
+            }
+          }
+        }
+        if (incoming) {
+          break;
+        }
+      }
+      if (incoming) {
+        spinOff = NO;
+        sourceLane = trunkLane;
+        preferred = floor((trunkLane + incoming.doubleValue) / 2);
+        lower = MIN(trunkLane, incoming.doubleValue) + 1;
+        upper = MAX(trunkLane, incoming.doubleValue) - 1;
       }
     } else if (!line.branchMainLine) {
       GINode* child = line.nodes.firstObject;
@@ -752,7 +855,7 @@
     NSRange range = NSMakeRange(start, end - start + 1);
     if (spinOff) {
       GINode* first = line.nodes.firstObject;
-      GINode* last = satelliteAnchor ? MAP_COMMIT_TO_NODE(satelliteAnchor) : line.nodes.lastObject;
+      GINode* last = satelliteAnchor ? satelliteAttachment : line.nodes.lastObject;
       // Endpoints occupy the trunk, not this side lane. Two consecutive
       // spin-offs can share a trunk commit and reuse the same side without
       // their curved connections overlapping.
@@ -770,7 +873,8 @@
       // Dense multi-way forks may need nested routes. Try strictly disjoint
       // routes first, then the nearest free track; never search indefinitely.
       BOOL nested = spinOff && (distance >= searchLimit);
-      NSUInteger searchDistance = nested ? distance - searchLimit : distance;
+      BOOL relaxSideRoom = spinOff && (distance >= 2 * searchLimit);
+      NSUInteger searchDistance = relaxSideRoom ? distance - 2 * searchLimit : (nested ? distance - searchLimit : distance);
       CGFloat candidate = spinOff ? sourceLane + (CGFloat)(searchDistance / 2 + 1) * (searchDistance % 2 ? 1 : -1)
                                  : preferred + (CGFloat)((distance + 1) / 2) * (distance % 2 ? 1 : -1);
       if ((candidate < lower) || (candidate > upper)) {
@@ -778,6 +882,13 @@
       }
       NSMutableIndexSet* rows = occupied[@(candidate)];
       BOOL intersects = rows && [rows intersectsIndexesInRange:range];
+      if (needsSideRoom && spinOff && !relaxSideRoom) {
+        if ((candidate - 1 < lower) || (candidate + 1 > upper) ||
+            [occupied[@(candidate - 1)] intersectsIndexesInRange:sideRoomRange] ||
+            [occupied[@(candidate + 1)] intersectsIndexesInRange:sideRoomRange]) {
+          continue;
+        }
+      }
       if (spinOff && !nested) {
         intersects |= [crossings[@(candidate)] intersectsIndexesInRange:range];
         // A detour must not cross an intervening trunk or another temporary path.
@@ -797,6 +908,7 @@
       }
     }
     line.x = lane;
+    [positionedLines addObject:line];
     for (GINode* node in path) {
       node.x = lane;
       reserve(lane, node.layer.index);

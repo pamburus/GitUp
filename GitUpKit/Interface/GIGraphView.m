@@ -1119,16 +1119,19 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
   NSMutableAttributedString* multilineTitle = [[NSMutableAttributedString alloc] initWithString:@""];
   [multilineTitle beginEditing];
 
+  NSMutableSet* displayedUpstreams = [NSMutableSet set];
   for (GCHistoryLocalBranch* localBranch in branch.localBranches) {
     NSString* branchName = localBranch.name;
+    GCBranch* upstream = localBranch.upstream;
+    BOOL inlineUpstream = (options & kGIGraphOption_CompactLayout) && upstream;
     NSRange branchNameRange = NSMakeRange(multilineTitle.length, branchName.length);
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"%@\n", branchName], multilineTitleAttributes);
+    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(inlineUpstream ? @"%@ → " : @"%@\n"), branchName], multilineTitleAttributes);
     [multilineTitle addAttribute:NSFontAttributeName value:(id)boldFont range:branchNameRange];
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
 
-    GCBranch* upstream = localBranch.upstream;
     if (upstream) {
-      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"⬅ %@\n", upstream.name], multilineTitleAttributes);
+      [displayedUpstreams addObject:upstream.fullName];
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(inlineUpstream ? @"%@\n" : @"⬅ %@\n"), upstream.name], multilineTitleAttributes);
 
       NSString* upstreamName = [upstream isKindOfClass:GCRemoteBranch.class] ? [(GCRemoteBranch*)upstream branchName] : upstream.name;
       NSRange upstreamNameRange = NSMakeRange(multilineTitle.length - upstreamName.length - 1, upstreamName.length);  // -1 to exclude '\n'
@@ -1138,7 +1141,12 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
+  NSUInteger additionalRemotes = 0;
   for (GCHistoryRemoteBranch* remoteBranch in branch.remoteBranches) {
+    if ((options & kGIGraphOption_CompactLayout) && [displayedUpstreams containsObject:remoteBranch.fullName]) {
+      continue;
+    }
+    ++additionalRemotes;
     NSString* branchName = remoteBranch.branchName;
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"%@\n", remoteBranch.name], multilineTitleAttributes);
     NSRange branchNameRange = NSMakeRange(multilineTitle.length - branchName.length - 1, branchName.length);  // -1 to exclude '\n'
@@ -1146,7 +1154,7 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
   }
 
-  if (branch.remoteBranches.count) {
+  if (additionalRemotes) {
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
