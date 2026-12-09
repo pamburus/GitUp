@@ -15,6 +15,133 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift path analysis ignores same-lane parents within coordinate tolerance", arguments: [0.0, 0.0000005, 0.000002])
+    func swiftPathIncomingLanePreservesTolerance(offset: Double) throws {
+        let notation = "a0 - a1\nf0(a0)\ng0(a0)\nm1(a1,f0,g0)<main>"
+        try withGraph(notation, compact: false) { graph, history in
+            let merge = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let first = try #require(history.mockCommit(withName: "f0"))
+            let second = try #require(history.mockCommit(withName: "g0"))
+            let owners: [NSNumber: NSNumber] = [NSNumber(value: first.autoIncrementID): NSNumber(value: 5 + offset), NSNumber(value: second.autoIncrementID): 0]
+            let incoming = GICompactPathAnalysis.incomingLane(in: [merge], owners: owners, sourceLane: 5)
+            #expect(incoming == (offset < 0.000001 ? 0 : NSNumber(value: 5 + offset)))
+            #expect(GICompactPathAnalysis.incomingLane(in: [], owners: owners, sourceLane: 5) == nil)
+        }
+    }
+
+    @Test("Swift incoming-lane analysis follows path order and ignores first parents")
+    func swiftPathIncomingLaneKeepsFirstMatch() throws {
+        let notation = "r0 - a1(r0) - a2\nf0(r0)\ng0(r0)\nm0(a1,f0)<older>\nm1(a2,g0)<main>"
+        try withGraph(notation, compact: false) { graph, history in
+            let first = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let second = try #require(graph.node(for: history.mockCommit(withName: "m0")))
+            let f = try #require(history.mockCommit(withName: "f0"))
+            let g = try #require(history.mockCommit(withName: "g0"))
+            let a = try #require(history.mockCommit(withName: "a2"))
+            let owners: [NSNumber: NSNumber] = [NSNumber(value: f.autoIncrementID): 3, NSNumber(value: g.autoIncrementID): 7, NSNumber(value: a.autoIncrementID): 9]
+            #expect(GICompactPathAnalysis.incomingLane(in: [first, second], owners: owners, sourceLane: 1) == 7)
+            #expect(GICompactPathAnalysis.incomingLane(in: [second, first], owners: owners, sourceLane: 1) == 3)
+            #expect(GICompactPathAnalysis.incomingLane(in: [first], owners: [:], sourceLane: 1) == nil)
+        }
+    }
+
+    @Test("Swift path analysis reserves sibling space only above a shared fork", arguments: [false, true])
+    func swiftPathSiblingRoomPreservesForkRange(includeAnchor: Bool) throws {
+        let notation = "a0 - a1 - a2<main>\nf0(a1) - f1 - f2[origin/alpha]\ng0(f0)[origin/beta]"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f2")))
+            let middle = try #require(graph.node(for: history.mockCommit(withName: "f1")))
+            let fork = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let commit = try #require(fork.commit)
+            let anchors: [NSNumber: GCHistoryCommit] = includeAnchor ? [NSNumber(value: commit.autoIncrementID): commit] : [:]
+            let room = GICompactPathAnalysis.siblingRoom(in: [tip, middle, fork], tipNode: tip, satelliteAnchors: anchors)
+            if includeAnchor {
+                let range = try #require(room).rangeValue
+                #expect(range.location == tip.layer.index)
+                #expect(range.length == fork.layer.index - tip.layer.index)
+            } else {
+                #expect(room == nil)
+            }
+            #expect(GICompactPathAnalysis.siblingRoom(in: [fork], tipNode: fork, satelliteAnchors: anchors) == nil)
+        }
+    }
+
+    @Test("Swift line ordering handles an empty graph")
+    func swiftLineOrderingHandlesEmptyInput() {
+        let ranking = GICompactBranchRanking(branches: [])
+        let selection = GICompactBranchSelection(rankedBranches: [])
+        let ownership = GICompactBranchOwnership(trunkBranches: [], lengths: [:])
+        let tips = GICompactTipClassification(rankedBranches: [], owningBranches: [:])
+        let groups = GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
+        #expect(groups.orderedLines([], owners: [:]).isEmpty)
+    }
+
+    @Test("Swift line ordering reserves feature paths before integrations", arguments: [0, 1])
+    func swiftLineOrderingPlacesFeaturesFirst(source: Int) throws {
+        let notation = "a0 - a1 - a2 - a3\nf0(a1) - f1\ng0(a2) - g1\nm1(a3,f1,g1)<main>"
+        try withGraph(notation, compact: false) { graph, history in
+            let groups = try sideGroups(for: graph)
+            let paths = try #require(graph.lines as? [GILine]).filter { !$0.isBranchMainLine }
+            let fork = try #require(history.mockCommit(withName: "a1"))
+            let otherFork = try #require(history.mockCommit(withName: "a2"))
+            let merge = try #require(history.mockCommit(withName: "m1"))
+            let feature = try #require(paths.first { ($0.nodes.last as? GINode)?.commit == fork })
+            let integration = try #require(paths.first { ($0.nodes.last as? GINode)?.commit == otherFork })
+            let owners: [NSNumber: NSNumber] = [NSNumber(value: merge.autoIncrementID): NSNumber(value: source), NSNumber(value: fork.autoIncrementID): NSNumber(value: source), NSNumber(value: otherFork.autoIncrementID): NSNumber(value: source + 1)]
+            let ordered = groups.orderedLines([integration, feature], owners: owners)
+            #expect(Array(ordered.suffix(2)) == [feature, integration])
+        }
+    }
+
+    @Test("Swift integration continuations precede projected markers")
+    func swiftLineOrderingKeepsIntegrationPrefixesTogether() throws {
+        let notation = "a0 - a1 - a2<marker> - a3\nb0(a0) - b1 - b2<other>\nf0(a1) - f1\ni0(b2,f1)\nm1(a3,i0)<main>"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            let allLines = try #require(graph.lines as? [GILine])
+            let paths = allLines.filter { !$0.isBranchMainLine }
+            let innerMerge = try #require(history.mockCommit(withName: "i0"))
+            let outerMerge = try #require(history.mockCommit(withName: "m1"))
+            let attachment = try #require(history.mockCommit(withName: "a0"))
+            let continuation = try #require(paths.first { ($0.nodes.first as? GINode)?.commit == innerMerge })
+            let integration = try #require((continuation.nodes.first as? GINode)?.primaryLine)
+            #expect(paths.contains(integration))
+            #expect((integration.nodes.first as? GINode)?.commit == outerMerge)
+            #expect((integration.nodes.last as? GINode)?.commit == attachment)
+            let owners: [NSNumber: NSNumber] = [NSNumber(value: outerMerge.autoIncrementID): 0, NSNumber(value: attachment.autoIncrementID): 1]
+            let ordered = groups.orderedLines(allLines, owners: owners)
+            let integrationIndex = try #require(ordered.firstIndex(of: integration))
+            let continuationIndex = try #require(ordered.firstIndex(of: continuation))
+            let markerCommit = try #require(history.mockCommit(withName: "a2"))
+            let branches = try #require(graph.branches as? [GIBranch])
+            let marker = try #require(branches.first { $0.tipNode.commit == markerCommit })
+            let markerIndex = try #require(ordered.firstIndex(of: marker.mainLine))
+            #expect(integrationIndex < continuationIndex)
+            #expect(continuationIndex < markerIndex)
+        }
+    }
+
+    @Test("Swift line ordering places unowned continuations after projected markers")
+    func swiftLineOrderingKeepsContinuationsAfterMarkers() throws {
+        let notation = "a0 - a1<marker> - a2 - a3\nf0(a1) - f1\nm1(a3,f1)<main>"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            let allLines = try #require(graph.lines as? [GILine])
+            let continuations = allLines.filter { !$0.isBranchMainLine }
+            #expect(!continuations.isEmpty)
+            let markerCommit = try #require(history.mockCommit(withName: "a1"))
+            let branches = try #require(graph.branches as? [GIBranch])
+            let marker = try #require(branches.first { $0.tipNode.commit == markerCommit })
+            let ordered = groups.orderedLines(allLines, owners: [:])
+            let markerIndex = try #require(ordered.firstIndex(of: marker.mainLine))
+            for continuation in continuations {
+                #expect(try #require(ordered.firstIndex(of: continuation)) > markerIndex)
+            }
+            #expect(Array(ordered.suffix(continuations.count)) == continuations)
+            #expect(Set(ordered).count == ordered.count)
+        }
+    }
+
     @Test("Swift ancestor fans include marker bounds and trunk continuations")
     func swiftAncestorFanPreservesBounds() throws {
         try withGraph("a0 - a1 - a2<older> - a3 - a4 - a5<newer> - a6 - a7 - a8<main>", compact: false, virtual: true) { graph, history in

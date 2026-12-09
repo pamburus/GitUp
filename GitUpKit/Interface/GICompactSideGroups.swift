@@ -8,6 +8,7 @@ public final class GICompactSideGroups: NSObject {
 
     private let owningBranches: [NSNumber: GIBranch]
     private let displayBranches: [GIBranch]
+    private let trunkBranches: [GIBranch]
     private let projectedTipAnchors: [NSNumber: GCHistoryCommit]
     private let lengths: [NSNumber: NSNumber]
 
@@ -19,6 +20,7 @@ public final class GICompactSideGroups: NSObject {
     ) {
         owningBranches = ownership.owningBranches
         displayBranches = ownership.displayBranches
+        trunkBranches = selection.trunkBranches
         projectedTipAnchors = tips.projectedTipAnchors
         lengths = ranking.lengths
 
@@ -93,6 +95,62 @@ public final class GICompactSideGroups: NSObject {
         }
         relatedSatellites = related
         super.init()
+    }
+
+    /// Orders paths for placement without changing their coordinates or routing.
+    @objc public func orderedLines(_ allLines: [GILine], owners: [NSNumber: NSNumber]) -> [GILine] {
+        var lines = trunkBranches.compactMap { branch -> GILine? in
+            guard let tip = branch.tipNode?.commit,
+                  projectedTipAnchors[NSNumber(value: tip.autoIncrementID)] == nil else { return nil }
+            return branch.mainLine
+        }
+        var integrations: [GILine] = []
+        var features: [GILine] = []
+        var continuations: [GILine] = []
+        for line in allLines where !line.isBranchMainLine {
+            let nodes = line.nodes as? [GINode] ?? []
+            guard let child = nodes.first?.commit,
+                  let source = owners[NSNumber(value: child.autoIncrementID)] else {
+                continuations.append(line)
+                continue
+            }
+            let ancestorOwner = nodes.last?.commit.flatMap { owners[NSNumber(value: $0.autoIncrementID)] }
+            var integration = ancestorOwner.map { $0 != source } ?? false
+            for node in nodes where node.primaryLine === line && !node.isDummy {
+                let parents = node.commit?.parents as? [GCHistoryCommit] ?? []
+                for parent in parents.dropFirst() {
+                    if let owner = owners[NSNumber(value: parent.autoIncrementID)], owner != source {
+                        integration = true
+                    }
+                }
+            }
+            if integration {
+                integrations.append(line)
+            } else {
+                features.append(line)
+            }
+        }
+        // Closed spin-offs reserve nearby lanes before longer merge paths.
+        lines.append(contentsOf: features)
+        lines.append(contentsOf: integrations)
+        var laterContinuations: [GILine] = []
+        for line in continuations {
+            let child = (line.nodes.first as? GINode)
+            if let primary = child?.primaryLine, integrations.contains(primary) {
+                lines.append(line)
+            } else {
+                laterContinuations.append(line)
+            }
+        }
+        for group in sideGroups {
+            for branch in group {
+                if let mainLine = branch.mainLine, !lines.contains(mainLine) {
+                    lines.append(mainLine)
+                }
+            }
+        }
+        lines.append(contentsOf: laterContinuations)
+        return lines
     }
 
     /// Keeps side paths inside a trunk's ordered ancestor markers, including
