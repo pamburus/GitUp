@@ -6,6 +6,60 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
+    @Test("Swift tip classification handles empty input")
+    func swiftTipClassificationHandlesEmptyInput() {
+        let tips = GICompactTipClassification(rankedBranches: [], owningBranches: [:])
+        #expect(tips.projectedTipCount == 0)
+        #expect(tips.projectedTipAnchors.isEmpty)
+        #expect(tips.multilineTipCommits.isEmpty)
+    }
+
+    @Test("Swift tip classification projects ancestor refs onto their owning history")
+    func swiftTipClassificationPreservesAncestorProjections() throws {
+        try withGraph("a0 - a1<older> - a2 - a3<main>", compact: false, virtual: true) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+            let tips = GICompactTipClassification(rankedBranches: ranking.rankedBranches, owningBranches: ownership.owningBranches)
+            let older = try #require(history.mockCommit(withName: "a1"))
+            #expect(tips.projectedTipCount == 1)
+            #expect(tips.projectedTipAnchors.count == 1)
+            #expect(tips.projectedTipAnchors[NSNumber(value: older.autoIncrementID)] === older)
+            #expect(tips.multilineTipCommits.isEmpty)
+        }
+    }
+
+    @Test("Swift tip labels share one row with a displayed upstream")
+    func swiftTipClassificationCombinesUpstreamLabels() throws {
+        try withGraph("a0 - a1<main>[origin/main]", compact: false, virtual: true) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let commit = try #require(history.mockCommit(withName: "a1"))
+            let key = NSNumber(value: commit.autoIncrementID)
+            let separate = GICompactTipClassification(rankedBranches: branches, owningBranches: [:])
+            #expect(separate.multilineTipCommits.contains(key))
+            let local = try #require(history.historyLocalBranch(withName: "main"))
+            let remote = try #require(history.historyRemoteBranch(withName: "origin/main"))
+            local.setValue(remote, forKey: "upstream")
+            let combined = GICompactTipClassification(rankedBranches: branches, owningBranches: [:])
+            #expect(combined.multilineTipCommits.isEmpty)
+            #expect(combined.projectedTipCount == 0)
+        }
+    }
+
+    @Test("Swift tip labels retain a tag row alongside a combined upstream label")
+    func swiftTipClassificationRetainsTagRows() throws {
+        try withGraph("a0 - a1<main>[origin/main]{v1}", compact: false, virtual: true) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let local = try #require(history.historyLocalBranch(withName: "main"))
+            let remote = try #require(history.historyRemoteBranch(withName: "origin/main"))
+            local.setValue(remote, forKey: "upstream")
+            let tips = GICompactTipClassification(rankedBranches: branches, owningBranches: [:])
+            let commit = try #require(history.mockCommit(withName: "a1"))
+            #expect(tips.multilineTipCommits == [NSNumber(value: commit.autoIncrementID)])
+        }
+    }
+
     @Test("Swift commit ownership handles empty input")
     func swiftCommitOwnershipHandlesEmptyInput() {
         let ownership = GICompactBranchOwnership(trunkBranches: [], lengths: [:])
