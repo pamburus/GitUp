@@ -657,58 +657,10 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
   }
 
-  // Keep remote paths with shared exclusive ancestry together, so their
-  // sibling tips can use the two sides of that path before unrelated topics.
-  NSMutableDictionary<NSNumber*, NSNumber*>* remoteFamilies = [NSMutableDictionary dictionary];
-  NSMutableArray<NSMutableArray<GIBranch*>*>* satelliteGroups = [NSMutableArray array];
-  for (GIBranch* branch in satellites) {
-    GCHistoryCommit* commit = branch.tipNode.commit;
-    NSMutableArray<NSNumber*>* path = [NSMutableArray array];
-    NSNumber* family = nil;
-    while (commit && !owners[@(commit.autoIncrementID)]) {
-      NSNumber* key = @(commit.autoIncrementID);
-      family = remoteFamilies[key];
-      if (family) {
-        break;
-      }
-      [path addObject:key];
-      commit = commit.parents.firstObject;
-    }
-    if (!family) {
-      family = @(satelliteGroups.count);
-      [satelliteGroups addObject:[NSMutableArray array]];
-    }
-    for (NSNumber* key in path) {
-      remoteFamilies[key] = family;
-    }
-    [satelliteGroups[family.unsignedIntegerValue] addObject:branch];
-  }
-
-  // Allocate a whole path at once. Reuse a lane when its previous path ends,
-  // instead of pushing that lane and every following path farther right.
+  GICompactSideGroups* grouping = [[GICompactSideGroups alloc] initWithRanking:ranking selection:selection ownership:ownership tips:tipClassification];
+  NSArray<NSArray<GIBranch*>*>* sideGroups = grouping.sideGroups;
+  NSSet<GIBranch*>* relatedSatellites = grouping.relatedSatellites;
   NSMutableArray<GILine*>* lines = [NSMutableArray array];
-  NSMutableArray<NSArray<GIBranch*>*>* sideGroups = [NSMutableArray array];
-  NSMutableSet<GIBranch*>* relatedSatellites = [NSMutableSet set];
-  for (GIBranch* branch in rankedBranches) {
-    GCHistoryCommit* anchor = projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)];
-    if (anchor) {
-      [sideGroups addObject:@[ branch ]];
-    }
-  }
-  for (NSArray<GIBranch*>* group in satelliteGroups) {
-    if (group.count > 1) {
-      [relatedSatellites addObjectsFromArray:group];
-    }
-    NSMutableArray<GIBranch*>* remaining = [NSMutableArray array];
-    for (GIBranch* branch in group) {
-      if (!projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
-        [remaining addObject:branch];
-      }
-    }
-    if (remaining.count) {
-      [sideGroups addObject:remaining];
-    }
-  }
   BOOL (^joinsAncestorFan)(GCHistoryCommit*) = ^BOOL(GCHistoryCommit* anchor) {
     GIBranch* owner = owningBranches[@(anchor.autoIncrementID)];
     NSUInteger youngest = 0;
@@ -728,16 +680,6 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     return (oldest < youngest && attachment >= oldest && attachment <= youngest) ||
         (oldest != NSUIntegerMax && attachment == trunkTip);
   };
-  // Order real side paths and virtual prefixes by their attachment to shared
-  // history. Older projected refs must not push a newer fork to the outside.
-  [sideGroups sortUsingComparator:^NSComparisonResult(NSArray<GIBranch*>* a, NSArray<GIBranch*>* b) {
-    GCHistoryCommit* first = a.firstObject.tipNode.commit;
-    GCHistoryCommit* second = b.firstObject.tipNode.commit;
-    first = projectedTipAnchors[@(first.autoIncrementID)] ?: satelliteAnchors[@(first.autoIncrementID)];
-    second = projectedTipAnchors[@(second.autoIncrementID)] ?: satelliteAnchors[@(second.autoIncrementID)];
-    NSComparisonResult result = [lengths[@(second.autoIncrementID)] compare:lengths[@(first.autoIncrementID)]];
-    return result == NSOrderedSame ? [@([rankedBranches indexOfObject:a.firstObject]) compare:@([rankedBranches indexOfObject:b.firstObject])] : result;
-  }];
   for (GIBranch* branch in branches) {
     if (!projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
       [lines addObject:branch.mainLine];

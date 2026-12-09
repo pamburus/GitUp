@@ -6,6 +6,65 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
+    private func sideGroups(for graph: GIGraph) throws -> GICompactSideGroups {
+        let branches = try #require(graph.branches as? [GIBranch])
+        let ranking = GICompactBranchRanking(branches: branches)
+        let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+        let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+        let tips = GICompactTipClassification(rankedBranches: ranking.rankedBranches, owningBranches: ownership.owningBranches)
+        return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
+    }
+
+    @Test("Swift side grouping handles empty input")
+    func swiftSideGroupingHandlesEmptyInput() {
+        let ranking = GICompactBranchRanking(branches: [])
+        let selection = GICompactBranchSelection(rankedBranches: [])
+        let ownership = GICompactBranchOwnership(trunkBranches: [], lengths: [:])
+        let tips = GICompactTipClassification(rankedBranches: [], owningBranches: [:])
+        let groups = GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
+        #expect(groups.sideGroups.isEmpty)
+        #expect(groups.relatedSatellites.isEmpty)
+    }
+
+    @Test("Swift side grouping keeps exclusive remote ancestry together and orders attachments")
+    func swiftSideGroupingPreservesRemoteFamilies() throws {
+        let main = "a0 - a1 - a2 - a3<marker> - a4 - a5 - a6 - a7 - a8<main>"
+        let remote = "f0(a2) - f1[origin/older] - f2[origin/newer]\ng0(a4) - g1[origin/other]"
+        try withGraph(main + "\n" + remote, compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            let expected = try [["g1"], ["a3"], ["f2", "f1"]].map { names in
+                try names.map { try #require(history.mockCommit(withName: $0)) }
+            }
+            #expect(groups.sideGroups.map { $0.map { $0.tipNode.commit } } == expected)
+            let related = Set(groups.relatedSatellites.compactMap { $0.tipNode.commit })
+            #expect(related == Set(expected[2]))
+        }
+    }
+
+    @Test("Swift side grouping does not join paths that share only a trunk attachment")
+    func swiftSideGroupingKeepsIndependentPathsSeparate() throws {
+        let notation = "a0 - a1 - a2 - a3 - a4<main>\nf0(a2) - f1[origin/alpha]\ng0(a2) - g1[origin/beta]"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            let alpha = try #require(history.mockCommit(withName: "f1"))
+            let beta = try #require(history.mockCommit(withName: "g1"))
+            #expect(groups.sideGroups.map { $0.map { $0.tipNode.commit } } == [[alpha], [beta]])
+            #expect(groups.relatedSatellites.isEmpty)
+        }
+    }
+
+    @Test("Swift side grouping breaks equal attachment ties by branch ranking")
+    func swiftSideGroupingPreservesRankedTies() throws {
+        let notation = "a0 - a1 - a2<marker> - a3 - a4<main>\nf0(a2) - f1[origin/topic]"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            let topic = try #require(history.mockCommit(withName: "f1"))
+            let marker = try #require(history.mockCommit(withName: "a2"))
+            #expect(groups.sideGroups.map { $0.map { $0.tipNode.commit } } == [[topic], [marker]])
+            #expect(groups.relatedSatellites.isEmpty)
+        }
+    }
+
     @Test("Swift tip classification handles empty input")
     func swiftTipClassificationHandlesEmptyInput() {
         let tips = GICompactTipClassification(rankedBranches: [], owningBranches: [:])
