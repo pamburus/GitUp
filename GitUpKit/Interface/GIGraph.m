@@ -840,11 +840,10 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     // the same lane order without mutating existing positions for each trial.
     for (CGFloat candidate = floor(lower) + 1; candidate <= upper; ++candidate) {
       CGFloat x = candidate - 0.5;
-      CGFloat height = destination.layer.y - source.layer.y;
-      CGPoint route[4] = { CGPointMake(source.x, source.layer.y),
-                           CGPointMake(x, source.layer.y + MIN(fabs(x - source.x), height / 2)),
-                           CGPointMake(x, destination.layer.y - MIN(fabs(destination.x - x), height / 2)),
-                           CGPointMake(destination.x, destination.layer.y) };
+      GICompactConnectorRoute* candidateRoute = [[GICompactConnectorRoute alloc] initWithSource:CGPointMake(source.x, source.layer.y)
+                                                                                destination:CGPointMake(destination.x, destination.layer.y)
+                                                                                       lane:x];
+      CGPoint route[4] = { candidateRoute.source, candidateRoute.departure, candidateRoute.arrival, candidateRoute.destination };
       NSUInteger count = 0;
       for (NSUInteger i = 0; i < obstacleCount; ++i) {
         if (obstacles[i].line == line) continue;
