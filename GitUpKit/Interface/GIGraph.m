@@ -781,17 +781,14 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
   // its endpoints by full-height lane occupancy. Inserting a column preserves
   // every existing lane's order and makes room without retrying trunk spacing.
   void (^insertColumn)(CGFloat) = ^(CGFloat insertion) {
-    for (GINode* node in _nodes) {
-      if (node.x >= insertion) ++node.x;
-    }
-    for (GILine* line in _lines) {
-      if (line.x >= insertion) ++line.x;
-    }
-    NSMutableSet<NSNumber*>* shiftedPadding = [NSMutableSet set];
-    for (NSNumber* column in titlePaddingColumns) {
-      [shiftedPadding addObject:@(column.doubleValue >= insertion ? column.doubleValue + 1 : column.doubleValue)];
-    }
-    [titlePaddingColumns setSet:shiftedPadding];
+    NSMutableSet<NSNumber*>* columns = [NSMutableSet set];
+    for (GINode* node in _nodes) [columns addObject:@(node.x)];
+    for (GILine* line in _lines) [columns addObject:@(line.x)];
+    GICompactColumnInsertion* mapping = [[GICompactColumnInsertion alloc] initWithInsertion:insertion columns:columns paddingColumns:titlePaddingColumns];
+    NSDictionary<NSNumber*, NSNumber*>* shiftedColumns = mapping.columns;
+    for (GINode* node in _nodes) node.x = shiftedColumns[@(node.x)].doubleValue;
+    for (GILine* line in _lines) line.x = shiftedColumns[@(line.x)].doubleValue;
+    [titlePaddingColumns setSet:mapping.paddingColumns];
   };
   NSMutableData* obstacleData = [NSMutableData data];
   for (GILine* line in _lines) {

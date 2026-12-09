@@ -15,6 +15,30 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift column insertion shifts lanes at and beyond the insertion", arguments: [-2.0, 0.0, 2.5])
+    func swiftColumnInsertionPreservesBoundary(insertion: Double) {
+        let before = NSNumber(value: insertion - 0.5)
+        let boundary = NSNumber(value: insertion)
+        let after = NSNumber(value: insertion + 2)
+        let paddingOnly = NSNumber(value: insertion + 0.5)
+        let mapping = GICompactColumnInsertion(insertion: insertion, columns: [before, boundary, after], paddingColumns: [before, boundary, paddingOnly])
+        #expect(mapping.columns[before] == before)
+        #expect(mapping.columns[boundary] == NSNumber(value: insertion + 1))
+        #expect(mapping.columns[after] == NSNumber(value: insertion + 3))
+        #expect(mapping.paddingColumns == [before, NSNumber(value: insertion + 1), NSNumber(value: insertion + 1.5)])
+        #expect(mapping.columns[paddingOnly] == NSNumber(value: insertion + 1.5))
+    }
+
+    @Test("Swift column insertion handles empty and repeated insertions")
+    func swiftColumnInsertionPreservesRepeatedShifts() {
+        let empty = GICompactColumnInsertion(insertion: 0, columns: [], paddingColumns: [])
+        #expect(empty.columns.isEmpty && empty.paddingColumns.isEmpty)
+        let first = GICompactColumnInsertion(insertion: 1, columns: [0, 1, 2], paddingColumns: [1.5])
+        let next = GICompactColumnInsertion(insertion: 2, columns: Set(first.columns.values), paddingColumns: first.paddingColumns)
+        #expect(next.columns == [0: 0, 2: 3, 2.5: 3.5, 3: 4])
+        #expect(next.paddingColumns == [3.5])
+    }
+
     @Test("Swift merge connector eligibility retains ownership and outside-lane checks", arguments: [-1.0, 1.0])
     func swiftMergeConnectorEligibility(direction: Double) throws {
         let main = "r0 - a1(r0)" + (2...12).map { " - a\($0)" }.joined() + "<main>"
