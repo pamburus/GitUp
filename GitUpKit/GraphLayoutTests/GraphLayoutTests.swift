@@ -145,6 +145,64 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Swift compact titles combine upstreams, suppress duplicates and retain tags", arguments: [false, true])
+    func swiftCompactTitleReferences(linked: Bool) throws {
+        try withGraph("a0 - a1<main>[origin/main]{v1}", virtual: true) { graph, history in
+            let local = try #require(history.historyLocalBranch(withName: "main"))
+            let remote = try #require(history.historyRemoteBranch(withName: "origin/main"))
+            if linked { local.setValue(remote, forKey: "upstream") }
+            let branch = try #require((graph.branches as? [GIBranch])?.first)
+            let title = GICompactBranchTitles.title(for: branch, color: .red)
+            #expect(title.string == (linked ? "main → origin/main\n[v1]\n" : "main\norigin/main\n[v1]\n"))
+            let mainColor = try #require(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+            #expect(mainColor == NSColor.labelColor)
+            if linked {
+                let prefix = (title.string as NSString).range(of: "origin/")
+                let prefixColor = try #require(title.attribute(.foregroundColor, at: prefix.location, effectiveRange: nil) as? NSColor)
+                #expect(prefixColor != mainColor)
+            }
+        }
+    }
+
+    @Test("Swift compact title attributes use UTF16 reference ranges")
+    func swiftCompactTitleUnicodeRanges() throws {
+        let name = "feature/🌿-café"
+        try withGraph("a0 - a1<\(name)>{版本}", virtual: true) { graph, _ in
+            let branch = try #require((graph.branches as? [GIBranch])?.first)
+            let title = GICompactBranchTitles.title(for: branch, color: .blue)
+            #expect(title.string == "\(name)\n[版本]\n")
+            let range = (title.string as NSString).range(of: name)
+            for index in range.location..<NSMaxRange(range) {
+                let color = try #require(title.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor)
+                #expect(color == NSColor.labelColor)
+            }
+            let bracket = (title.string as NSString).range(of: "[")
+            let bracketColor = try #require(title.attribute(.foregroundColor, at: bracket.location, effectiveRange: nil) as? NSColor)
+            #expect(bracketColor != NSColor.labelColor)
+        }
+    }
+
+    @Test("Swift compact title measurement follows translated tip coordinates")
+    func swiftCompactTitleMeasurementTranslation() throws {
+        try withGraph("a0 - a1<topic>") { graph, _ in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let tip = try #require(branches.first?.tipNode)
+            let original = GICompactBranchTitles.size(for: branches)
+            tip.setValue(tip.x + 3, forKey: "x")
+            let translated = GICompactBranchTitles.size(for: branches)
+            #expect(abs(translated.width - original.width - 90) < 0.000001)
+            #expect(abs(translated.height - original.height) < 0.000001)
+            #expect(GICompactBranchTitles.size(for: []) == .zero)
+        }
+    }
+
+    @Test("Swift compact titles omit branches without references")
+    func swiftCompactTitleEmptyReferences() {
+        let branch = GIBranch()
+        #expect(GICompactBranchTitles.title(for: branch, color: .red).length == 0)
+        #expect(GICompactBranchTitles.size(for: [branch]) == .zero)
+    }
+
     private func sideGroups(for graph: GIGraph) throws -> GICompactSideGroups {
         let branches = try #require(graph.branches as? [GIBranch])
         let ranking = GICompactBranchRanking(branches: branches)
