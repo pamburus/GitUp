@@ -306,9 +306,10 @@ struct GraphLayoutTests {
             let line = try #require(stable.primaryLine)
             let nodes = try #require(line.nodes as? [GINode])
             let columns = nodes.map { NSNumber(value: $0.layer.index * 10) }
+            for (index, node) in nodes.enumerated() { node.setValue(columns[index], forKey: "x") }
             let stableIndex = try #require(nodes.firstIndex(of: stable))
             let rootIndex = try #require(nodes.firstIndex(of: root))
-            let waits = GICompactPathAnalysis.trunkWaitLanes(in: line, columns: columns, initialLane: 99)
+            let waits = GICompactPathAnalysis.trunkWaitLanes(in: line, initialLane: 99)
             let waiting = nodes.indices.filter { $0 > stableIndex && $0 < rootIndex && nodes[$0].isDummy && nodes[$0].primaryLine === line }
             #expect(!waiting.isEmpty)
             for index in waiting { #expect(waits[NSNumber(value: index)] == columns[stableIndex]) }
@@ -326,8 +327,8 @@ struct GraphLayoutTests {
             let branch = try #require(branches.first { $0.tipNode.isDummy })
             let line = try #require(branch.mainLine)
             let nodes = try #require(line.nodes as? [GINode])
-            let columns = Array(repeating: NSNumber(value: 5), count: nodes.count)
-            let waits = GICompactPathAnalysis.trunkWaitLanes(in: line, columns: columns, initialLane: 99)
+            for node in nodes { node.setValue(5.0, forKey: "x") }
+            let waits = GICompactPathAnalysis.trunkWaitLanes(in: line, initialLane: 99)
             #expect(waits[0] == 99)
         }
     }
@@ -341,13 +342,14 @@ struct GraphLayoutTests {
             let line = try #require(tip.primaryLine)
             let nodes = try #require(line.nodes as? [GINode])
             let columns = nodes.map { NSNumber(value: $0.layer.index * 10) }
+            for (index, node) in nodes.enumerated() { node.setValue(columns[index], forKey: "x") }
             let commit = try #require(middle.commit)
-            let regular = GICompactPathPlacement(line: line, owners: [NSNumber(value: commit.autoIncrementID): 0], satellite: false, attachment: nil, columns: columns)
+            let regular = GICompactPathPlacement(line: line, owners: [NSNumber(value: commit.autoIncrementID): 0], satellite: false, attachment: nil)
             #expect(regular.path.contains(tip))
             #expect(!regular.path.contains(middle))
             #expect(regular.path.contains(older))
             #expect(regular.sharedWaitLanes.isEmpty)
-            let satellite = GICompactPathPlacement(line: line, owners: [:], satellite: true, attachment: middle, columns: columns)
+            let satellite = GICompactPathPlacement(line: line, owners: [:], satellite: true, attachment: middle)
             #expect(satellite.path.contains(tip))
             #expect(!satellite.path.contains(middle) && !satellite.path.contains(older))
         }
@@ -362,11 +364,12 @@ struct GraphLayoutTests {
             let line = try #require(tip.primaryLine)
             let nodes = try #require(line.nodes as? [GINode])
             let columns = nodes.map { NSNumber(value: $0.layer.index * 10) }
+            for (index, node) in nodes.enumerated() { node.setValue(columns[index], forKey: "x") }
             let tipIndex = try #require(nodes.firstIndex(of: tip))
             let olderIndex = try #require(nodes.firstIndex(of: older))
             let waiting = nodes.indices.filter { $0 > tipIndex && $0 < olderIndex && nodes[$0].isDummy && nodes[$0].primaryLine === line }
             #expect(!waiting.isEmpty)
-            let placement = GICompactPathPlacement(line: line, owners: [:], satellite: true, attachment: tip, columns: columns)
+            let placement = GICompactPathPlacement(line: line, owners: [:], satellite: true, attachment: tip)
             for index in waiting {
                 #expect(placement.sharedWaitLanes[NSNumber(value: index)] == columns[tipIndex])
                 #expect(!placement.path.contains(nodes[index]))

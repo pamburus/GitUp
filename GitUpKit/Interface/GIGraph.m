@@ -587,9 +587,7 @@
     BOOL ancestorFan = classification.ancestorFan;
     BOOL projectedLabelPadding = classification.projectedLabelPadding;
     if (line.branchMainLine && !satelliteAnchor) {
-      NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:line.nodes.count];
-      for (GINode* node in line.nodes) [columns addObject:@(node.x)];
-      NSDictionary<NSNumber*, NSNumber*>* waits = [GICompactPathAnalysis trunkWaitLanesIn:line columns:columns initialLane:line.x];
+      NSDictionary<NSNumber*, NSNumber*>* waits = [GICompactPathAnalysis trunkWaitLanesIn:line initialLane:line.x];
       for (NSNumber* index in waits) {
         GINode* node = line.nodes[index.unsignedIntegerValue];
         node.x = waits[index].doubleValue;
@@ -602,9 +600,7 @@
     if (satelliteAnchor) {
       satelliteAttachment = [GICompactPathAnalysis sharedAttachmentIn:line owners:owners positionedLines:positionedLines fallback:satelliteAttachment];
     }
-    NSMutableArray<NSNumber*>* pathColumns = [NSMutableArray arrayWithCapacity:line.nodes.count];
-    for (GINode* node in line.nodes) [pathColumns addObject:@(node.x)];
-    GICompactPathPlacement* placement = [[GICompactPathPlacement alloc] initWithLine:line owners:owners satellite:satelliteAnchor != nil attachment:satelliteAttachment columns:pathColumns];
+    GICompactPathPlacement* placement = [[GICompactPathPlacement alloc] initWithLine:line owners:owners satellite:satelliteAnchor != nil attachment:satelliteAttachment];
     NSArray<GINode*>* path = placement.path;
     NSDictionary<NSNumber*, NSNumber*>* sharedWaitLanes = placement.sharedWaitLanes;
     for (NSNumber* index in sharedWaitLanes) {
