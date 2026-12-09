@@ -14,6 +14,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #import "GIPrivate.h"
+#import <GitUpKit/GitUpKit-Swift.h>
 
 #if __GI_HAS_APPKIT__
 #define __COLORIZE_BRANCHES__ 0
@@ -598,36 +599,9 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     _size = CGSizeZero;
     return YES;
   }
-  NSMutableDictionary<NSNumber*, NSNumber*>* lengths = [NSMutableDictionary dictionary];
-  for (GIBranch* branch in _branches) {
-    GCHistoryCommit* commit = [(GINode*)branch.mainLine.nodes.firstObject commit];
-    NSMutableArray<GCHistoryCommit*>* path = [NSMutableArray array];
-    while (commit && !lengths[@(commit.autoIncrementID)]) {
-      [path addObject:commit];
-      commit = commit.parents.firstObject;
-    }
-    NSUInteger length = commit ? [lengths[@(commit.autoIncrementID)] unsignedIntegerValue] : 0;
-    for (GCHistoryCommit* ancestor in path.reverseObjectEnumerator) {
-      lengths[@(ancestor.autoIncrementID)] = @(++length);
-    }
-  }
-  NSString* (^identity)(GIBranch*) = ^NSString*(GIBranch* branch) {
-    GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
-    NSMutableArray<NSString*>* names = [NSMutableArray array];
-    for (GCReference* reference in tip.localBranches) {
-      [names addObject:reference.fullName];
-    }
-    for (GCReference* reference in tip.remoteBranches) {
-      [names addObject:reference.fullName];
-    }
-    return [names sortedArrayUsingSelector:@selector(compare:)].firstObject ?: tip.SHA1;
-  };
-  NSArray<GIBranch*>* rankedBranches = [_branches sortedArrayUsingComparator:^NSComparisonResult(GIBranch* first, GIBranch* second) {
-    GCHistoryCommit* a = [(GINode*)first.mainLine.nodes.firstObject commit];
-    GCHistoryCommit* b = [(GINode*)second.mainLine.nodes.firstObject commit];
-    NSComparisonResult result = [lengths[@(b.autoIncrementID)] compare:lengths[@(a.autoIncrementID)]];
-    return result == NSOrderedSame ? [identity(first) compare:identity(second)] : result;
-  }];
+  GICompactBranchRanking* ranking = [[GICompactBranchRanking alloc] initWithBranches:_branches];
+  NSDictionary<NSNumber*, NSNumber*>* lengths = ranking.lengths;
+  NSArray<GIBranch*>* rankedBranches = ranking.rankedBranches;
 
   // Local branches are the visible trunks. Remote-only tips sharing their
   // ancestry are side paths, not extra permanent lanes between those trunks.

@@ -6,6 +6,41 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
+    @Test("Swift ranking handles an empty branch list")
+    func swiftRankingHandlesEmptyInput() {
+        let ranking = GICompactBranchRanking(branches: [])
+        #expect(ranking.rankedBranches.isEmpty)
+        #expect(ranking.lengths.isEmpty)
+    }
+
+    @Test("Swift ranking counts only first parents, including roots")
+    func swiftRankingCountsFirstParents() throws {
+        let notation = "a0 - a1 - a2<main>\nb0 - b1 - b2 - b3 - b4 - b5<side>\nm0(a0,b5)<merge>"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            for (name, length) in [("a0", 1), ("a2", 3), ("b5", 6), ("m0", 2)] {
+                let commit = try #require(history.mockCommit(withName: name))
+                #expect(ranking.lengths[NSNumber(value: commit.autoIncrementID)] == NSNumber(value: length))
+            }
+            let expected = try ["b5", "a2", "m0"].map { try #require(history.mockCommit(withName: $0)) }
+            #expect(ranking.rankedBranches.map { $0.tipNode.commit } == expected)
+        }
+    }
+
+    @Test("Swift ranking breaks equal-length ties by reference name regardless of input order")
+    func swiftRankingUsesReferenceNames() throws {
+        try withGraph("a0 - a1<zeta>\nb0 - b1<alpha>", compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let alpha = try #require(history.mockCommit(withName: "b1"))
+            let zeta = try #require(history.mockCommit(withName: "a1"))
+            for input in [branches, Array(branches.reversed())] {
+                let ranking = GICompactBranchRanking(branches: input)
+                #expect(ranking.rankedBranches.map { $0.tipNode.commit } == [alpha, zeta])
+            }
+        }
+    }
+
     @Test("Shared upstream work branches do not reorder independent trunks")
     func sharedUpstreamPreservesIndependentTrunkOrder() throws {
         let main = "r0 - a1(r0)" + (2...30).map { " - a\($0)" }.joined() + "<main>"

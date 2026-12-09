@@ -34,6 +34,9 @@
 		1DADC0E225A25D63008C2C35 /* libz.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = DBBEE64C256B094000F96DAF /* libz.tbd */; };
 		1DF371CD22F5262300EF7BD9 /* GCLiveRepository+Utilities.h in Headers */ = {isa = PBXBuildFile; fileRef = 1DF371CB22F5262300EF7BD9 /* GCLiveRepository+Utilities.h */; };
 		1DF371CE22F5262300EF7BD9 /* GCLiveRepository+Utilities.m in Sources */ = {isa = PBXBuildFile; fileRef = 1DF371CC22F5262300EF7BD9 /* GCLiveRepository+Utilities.m */; };
+		4950CB5130C9482300DF1778 /* GICompactBranchRanking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB5030C9482300DF1778 /* GICompactBranchRanking.swift */; };
+		4950CB5230C9482300DF1778 /* GICompactBranchRanking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB5030C9482300DF1778 /* GICompactBranchRanking.swift */; };
+		4950CB5330C9482300DF1778 /* GICompactBranchRanking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB5030C9482300DF1778 /* GICompactBranchRanking.swift */; };
 		6D8E3F0B25D90E1300AAFC17 /* GIImageDiffView.m in Sources */ = {isa = PBXBuildFile; fileRef = 6D8E3F0A25D90E1300AAFC17 /* GIImageDiffView.m */; };
 		6D8E3F1025D90E3400AAFC17 /* GIImageDiffView.h in Headers */ = {isa = PBXBuildFile; fileRef = 6D8E3F0F25D90E3400AAFC17 /* GIImageDiffView.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		743BF1841B871C0200E1CA49 /* GCOrderedSet.h in Headers */ = {isa = PBXBuildFile; fileRef = 74EDB5D01B84D4C400F00E79 /* GCOrderedSet.h */; settings = {ATTRIBUTES = (Public, ); }; };
@@ -382,6 +385,7 @@
 		1DF371CB22F5262300EF7BD9 /* GCLiveRepository+Utilities.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "GCLiveRepository+Utilities.h"; sourceTree = "<group>"; };
 		1DF371CC22F5262300EF7BD9 /* GCLiveRepository+Utilities.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "GCLiveRepository+Utilities.m"; sourceTree = "<group>"; };
 		490ED04D30C8CAE800C25089 /* GraphLayoutTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GraphLayoutTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4950CB5030C9482300DF1778 /* GICompactBranchRanking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactBranchRanking.swift; sourceTree = "<group>"; };
 		6D8E3F0A25D90E1300AAFC17 /* GIImageDiffView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GIImageDiffView.m; sourceTree = "<group>"; };
 		6D8E3F0F25D90E3400AAFC17 /* GIImageDiffView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GIImageDiffView.h; sourceTree = "<group>"; };
 		74EDB5D01B84D4C400F00E79 /* GCOrderedSet.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GCOrderedSet.h; sourceTree = "<group>"; };
@@ -974,6 +978,7 @@
 				E2891AB21AE15BB600E58C77 /* GISplitDiffView.m */,
 				E2C9FF861AA510170051B2AE /* GIUnifiedDiffView.h */,
 				E2C9FF871AA510170051B2AE /* GIUnifiedDiffView.m */,
+				4950CB5030C9482300DF1778 /* GICompactBranchRanking.swift */,
 			);
 			path = Interface;
 			sourceTree = "<group>";
@@ -1354,6 +1359,7 @@
 				E217537B1B91634C00BE234A /* GCRepository+Reset.m in Sources */,
 				E217537C1B91634C00BE234A /* GCRepository+Status.m in Sources */,
 				E217537D1B91634C00BE234A /* GCSnapshot.m in Sources */,
+				4950CB5130C9482300DF1778 /* GICompactBranchRanking.swift in Sources */,
 				E217537E1B91634C00BE234A /* GCSQLiteRepository.m in Sources */,
 				E217537F1B91634C00BE234A /* GCStash.m in Sources */,
 				E21753801B91634C00BE234A /* GCSubmodule.m in Sources */,
@@ -1399,6 +1405,7 @@
 				E267E1E21B84D83100BAB377 /* GCRepository+Config.m in Sources */,
 				E267E1E31B84D83100BAB377 /* GCRepository+HEAD.m in Sources */,
 				E267E1E41B84D83100BAB377 /* GCRepository+Mock.m in Sources */,
+				4950CB5330C9482300DF1778 /* GICompactBranchRanking.swift in Sources */,
 				E267E1E51B84D83100BAB377 /* GCRepository+Reflog.m in Sources */,
 				E267E1E61B84D83100BAB377 /* GCRepository+Reset.m in Sources */,
 				E267E1E71B84D83100BAB377 /* GCRepository+Status.m in Sources */,
@@ -1504,6 +1511,7 @@
 				E2B1BF341A85923800A999DF /* GIFunctions.m in Sources */,
 				E259C2E11A64FE4C0079616B /* GCRepository+Status-Tests.m in Sources */,
 				E27E43041A74A96000D04ED1 /* GIGraph.m in Sources */,
+				4950CB5230C9482300DF1778 /* GICompactBranchRanking.swift in Sources */,
 				DC040FCC2BCB22FC00DF54D5 /* GCLiveRepository+Conflicts.m in Sources */,
 				E21A88F41A9471B300255AC3 /* GIPrivate.m in Sources */,
 				E2B14B5F1A8A764400003E64 /* GCDiff.m in Sources */,
@@ -1861,6 +1869,7 @@
 		E21753301B91613300BE234A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				SWIFT_VERSION = 6.0;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
 				DYLIB_CURRENT_VERSION = 1;
@@ -1881,6 +1890,7 @@
 		E267E1B11B84D6C500BAB377 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				SWIFT_VERSION = 6.0;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
 				DYLIB_CURRENT_VERSION = 1;
@@ -1908,6 +1918,7 @@
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
 				DYLIB_CURRENT_VERSION = 1;
+				SWIFT_VERSION = 6.0;
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1935,6 +1946,7 @@
 		};
 		E2C338CD19F8562F00063D95 /* Release */ = {
 			isa = XCBuildConfiguration;
+				SWIFT_VERSION = 6.0;
 			baseConfigurationReference = E27E37521B86F5D1000A551A /* Release.xcconfig */;
 			buildSettings = {
 			};
