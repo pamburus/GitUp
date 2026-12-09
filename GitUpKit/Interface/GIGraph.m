@@ -916,16 +916,8 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   for (GINode* node in _nodes) {
     [nodeColumns addObject:@(node.x)];
   }
-  NSMutableSet<NSNumber*>* usedColumns = [titlePaddingColumns mutableCopy];
-  [usedColumns unionSet:nodeColumns];
-  NSArray<NSNumber*>* orderedColumns = [usedColumns.allObjects sortedArrayUsingSelector:@selector(compare:)];
-  NSMutableDictionary<NSNumber*, NSNumber*>* compactColumns = [NSMutableDictionary dictionary];
-  CGFloat column = orderedColumns.firstObject.doubleValue > 0 ? 1 : 0;
-  for (NSNumber* original in orderedColumns) {
-    compactColumns[original] = @(column);
-    // A label-only gap needs half the width of an actual graph lane.
-    column += [nodeColumns containsObject:original] ? 1.0 : 0.5;
-  }
+  GICompactColumnMapping* columnMapping = [[GICompactColumnMapping alloc] initWithNodeColumns:nodeColumns paddingColumns:titlePaddingColumns];
+  NSDictionary<NSNumber*, NSNumber*>* compactColumns = columnMapping.columns;
   for (GINode* node in _nodes) {
     node.x = compactColumns[@(node.x)].doubleValue;
   }
