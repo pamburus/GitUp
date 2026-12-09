@@ -529,11 +529,50 @@
     }
     return [names sortedArrayUsingSelector:@selector(compare:)].firstObject ?: tip.SHA1;
   };
-  NSArray<GIBranch*>* branches = [_branches sortedArrayUsingComparator:^NSComparisonResult(GIBranch* first, GIBranch* second) {
+  NSArray<GIBranch*>* rankedBranches = [_branches sortedArrayUsingComparator:^NSComparisonResult(GIBranch* first, GIBranch* second) {
     GCHistoryCommit* a = [(GINode*)first.mainLine.nodes.firstObject commit];
     GCHistoryCommit* b = [(GINode*)second.mainLine.nodes.firstObject commit];
     NSComparisonResult result = [lengths[@(b.autoIncrementID)] compare:lengths[@(a.autoIncrementID)]];
     return result == NSOrderedSame ? [identity(first) compare:identity(second)] : result;
+  }];
+
+  // Local branches are the visible trunks. Remote-only tips sharing their
+  // ancestry are side paths, not extra permanent lanes between those trunks.
+  NSMutableArray<GIBranch*>* branches = [NSMutableArray array];
+  NSMutableArray<GIBranch*>* satellites = [NSMutableArray array];
+  NSMutableSet<NSNumber*>* trunkCommits = [NSMutableSet set];
+  NSMutableDictionary<NSNumber*, GCHistoryCommit*>* satelliteAnchors = [NSMutableDictionary dictionary];
+  for (GIBranch* branch in rankedBranches) {
+    GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
+    if (tip.localBranches.count) {
+      [branches addObject:branch];
+      for (GCHistoryCommit* commit = tip; commit && ![trunkCommits containsObject:@(commit.autoIncrementID)]; commit = commit.parents.firstObject) {
+        [trunkCommits addObject:@(commit.autoIncrementID)];
+      }
+    }
+  }
+  for (GIBranch* branch in rankedBranches) {
+    if ([branches containsObject:branch]) {
+      continue;
+    }
+    GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
+    GCHistoryCommit* ancestor = tip;
+    while (ancestor && ![trunkCommits containsObject:@(ancestor.autoIncrementID)]) {
+      ancestor = ancestor.parents.firstObject;
+    }
+    if (ancestor) {
+      [satellites addObject:branch];
+      satelliteAnchors[@(tip.autoIncrementID)] = ancestor;
+    } else {
+      // A remote-only repository or unrelated history still needs a trunk.
+      [branches addObject:branch];
+      for (GCHistoryCommit* commit = tip; commit && ![trunkCommits containsObject:@(commit.autoIncrementID)]; commit = commit.parents.firstObject) {
+        [trunkCommits addObject:@(commit.autoIncrementID)];
+      }
+    }
+  }
+  [branches sortUsingComparator:^NSComparisonResult(GIBranch* a, GIBranch* b) {
+    return [@([rankedBranches indexOfObject:a]) compare:@([rankedBranches indexOfObject:b])];
   }];
 
   // Claim first-parent ancestry from the longest trunk first. Shared ancestors
@@ -542,10 +581,13 @@
   NSMutableDictionary<NSNumber*, GIBranch*>* owningBranches = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* occupied = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* crossings = [NSMutableDictionary dictionary];
+  // Remote tips projected to the top can coexist over the same rows. Leave
+  // enough outer cells so they never need to fill the local merge corridor.
+  CGFloat trunkOrigin = 1 + satellites.count;
   NSUInteger trunk = 0;
   for (GIBranch* branch in branches) {
     // Reserve one cell to the left for a short spin-off without moving trunks.
-    CGFloat lane = 1 + trunk++ * spacing;
+    CGFloat lane = trunkOrigin + trunk++ * spacing;
     branch.mainLine.x = lane;
     GCHistoryCommit* commit = [(GINode*)branch.mainLine.nodes.firstObject commit];
     while (commit && !owners[@(commit.autoIncrementID)]) {
@@ -605,13 +647,46 @@
   }
   // Establish merge corridors before fitting optional spin-offs beside them.
   [lines addObjectsFromArray:integrations];
+  for (GIBranch* branch in satellites) {
+    [lines addObject:branch.mainLine];
+  }
   [lines addObjectsFromArray:features];
   [lines addObjectsFromArray:continuations];
   for (GILine* line in lines) {
+    GINode* tipNode = line.nodes.firstObject;
+    GCHistoryCommit* satelliteAnchor = line.branchMainLine ? satelliteAnchors[@(tipNode.commit.autoIncrementID)] : nil;
+    if (line.branchMainLine && !satelliteAnchor) {
+      // The original drawing line can belong to a different branch than its
+      // real commits after shared ancestry is claimed. Keep dummy waits with
+      // the preceding real commit instead of sending them back to its old lane.
+      CGFloat lane = line.x;
+      for (GINode* node in line.nodes) {
+        if (!node.dummy) {
+          lane = node.x;
+        } else if (node.primaryLine == line) {
+          node.x = lane;
+          reserve(lane, node.layer.index);
+        }
+      }
+      continue;
+    }
     NSMutableArray<GINode*>* path = [NSMutableArray array];
     NSUInteger start = NSNotFound;
     NSUInteger end = 0;
+    BOOL reachedTrunk = NO;
+    CGFloat sharedLane = 0;
     for (GINode* node in line.nodes) {
+      if (satelliteAnchor && !node.dummy && owners[@(node.commit.autoIncrementID)]) {
+        reachedTrunk = YES;
+        sharedLane = node.x;
+      }
+      if (reachedTrunk) {
+        if (node.dummy && (node.primaryLine == line)) {
+          node.x = sharedLane;
+          reserve(sharedLane, node.layer.index);
+        }
+        continue;
+      }
       if ((node.primaryLine == line) && (node.dummy || !owners[@(node.commit.autoIncrementID)])) {
         [path addObject:node];
         start = MIN(start, node.layer.index);
@@ -626,7 +701,16 @@
     CGFloat upper = CGFLOAT_MAX;
     BOOL spinOff = NO;
     CGFloat sourceLane = 0;
-    if (!line.branchMainLine) {
+    if (satelliteAnchor) {
+      sourceLane = [owners[@(satelliteAnchor.autoIncrementID)] doubleValue];
+      preferred = sourceLane;
+      spinOff = YES;
+      if (sourceLane == trunkOrigin) {
+        upper = sourceLane - 1;
+      } else {
+        lower = sourceLane + 1;
+      }
+    } else if (!line.branchMainLine) {
       GINode* child = line.nodes.firstObject;
       NSNumber* sourceOwner = owners[@(child.commit.autoIncrementID)];
       CGFloat source = sourceOwner ? sourceOwner.doubleValue : child.primaryLine.x;
@@ -668,15 +752,16 @@
     NSRange range = NSMakeRange(start, end - start + 1);
     if (spinOff) {
       GINode* first = line.nodes.firstObject;
-      GINode* last = line.nodes.lastObject;
+      GINode* last = satelliteAnchor ? MAP_COMMIT_TO_NODE(satelliteAnchor) : line.nodes.lastObject;
       // Endpoints occupy the trunk, not this side lane. Two consecutive
       // spin-offs can share a trunk commit and reuse the same side without
       // their curved connections overlapping.
-      range = NSMakeRange(first.layer.index + 1, last.layer.index - first.layer.index - 1);
+      NSUInteger firstRow = first.layer.index + (satelliteAnchor ? 0 : 1);
+      range = NSMakeRange(firstRow, last.layer.index - firstRow);
     }
     NSUInteger searchLimit = 2 * (occupied.count + trunk * spacing + 2);
     for (NSUInteger distance = 0;; ++distance) {
-      if ((upper < CGFLOAT_MAX) && (distance > 2 * spacing * trunk)) {
+      if (!spinOff && (upper < CGFLOAT_MAX) && (distance > 2 * spacing * trunk)) {
         // More concurrent integrations need more room between trunks, not a
         // staircase spilling into outer feature lanes. This retry is bounded
         // by the maximum number of simultaneously active paths.
@@ -697,26 +782,15 @@
         intersects |= [crossings[@(candidate)] intersectsIndexesInRange:range];
         // A detour must not cross an intervening trunk or another temporary path.
         for (CGFloat between = MIN(sourceLane, candidate) + 1; between < MAX(sourceLane, candidate); ++between) {
-          BOOL permanent = (between >= 1) && (fmod(between - 1, spacing) == 0) && (between < 1 + trunk * spacing);
+          BOOL permanent = (between >= trunkOrigin) && (fmod(between - trunkOrigin, spacing) == 0) && (between < trunkOrigin + trunk * spacing);
           if (permanent || [occupied[@(between)] intersectsIndexesInRange:range]) {
             intersects = YES;
             break;
           }
         }
       }
-      if (line.branchMainLine) {
-        // A main line's dummy waits can be interspersed with its own real
-        // commits. Those commits already reserve this lane, not a competing path.
-        intersects = NO;
-        for (GINode* node in path) {
-          if ([rows containsIndex:node.layer.index]) {
-            intersects = YES;
-            break;
-          }
-        }
-      }
       // Trunk lanes remain reserved even where they have no node on this row.
-      BOOL trunkLane = !line.branchMainLine && (candidate >= 1) && (fmod(candidate - 1, spacing) == 0) && (candidate < 1 + trunk * spacing);
+      BOOL trunkLane = (!line.branchMainLine || satelliteAnchor) && (candidate >= trunkOrigin) && (fmod(candidate - trunkOrigin, spacing) == 0) && (candidate < trunkOrigin + trunk * spacing);
       if (!trunkLane && !intersects) {
         lane = candidate;
         break;
@@ -727,7 +801,7 @@
       node.x = lane;
       reserve(lane, node.layer.index);
     }
-    if (!line.branchMainLine) {
+    if (!line.branchMainLine || satelliteAnchor) {
       [occupied[@(lane)] addIndexesInRange:range];
     }
     for (NSUInteger i = 1; i < line.nodes.count; ++i) {

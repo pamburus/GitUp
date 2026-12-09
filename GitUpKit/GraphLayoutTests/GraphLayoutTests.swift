@@ -325,6 +325,84 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Remote topics stay beside local trunks instead of separating them")
+    func remoteTopicsStayNearTheirTrunk() throws {
+        let notation = "r0\nd0(r0) - d1 - d2 - d3 - d4<develop>\ns0(r0) - s1 - s2 - s3<stable>\nt0(d3) - t1 - t2[origin/topic-one]\nu0(d2) - u1 - u2[origin/topic-two]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let develop = try x("d4", graph, history)
+            let stable = try x("s3", graph, history)
+            #expect(stable == develop + 4)
+            for name in ["t0", "t1", "t2", "u0", "u1", "u2"] {
+                let position = try x(name, graph, history)
+                #expect(abs(position - develop) <= 2)
+            }
+        }
+    }
+
+    @Test("Remote tips cannot make local first-parent waiting rows wavy")
+    func remoteTipsKeepTrunksStraight() throws {
+        let notation = "r0\nd0(r0) - d1 - d2 - d3 - d4<develop>\ns0(r0) - s1 - s2 - s3<stable>\nt0(d3) - t1 - t2[origin/topic-one]\nu0(d2) - u1 - u2[origin/topic-two]"
+        try withGraph(notation, virtual: true) { graph, history in
+            for case let line as GILine in graph.lines where line.isBranchMainLine {
+                let nodes = try #require(line.nodes as? [GINode])
+                var previous: GINode?
+                var waiting: [GINode] = []
+                for node in nodes {
+                    if node.isDummy {
+                        waiting.append(node)
+                    } else {
+                        if let previous {
+                            let startX = try #require(previous.value(forKey: "x") as? Double)
+                            let endX = try #require(node.value(forKey: "x") as? Double)
+                            if startX == endX {
+                                for dummy in waiting {
+                                    let position = try #require(dummy.value(forKey: "x") as? Double)
+                                    #expect(position == startX)
+                                }
+                            }
+                        }
+                        previous = node
+                        waiting = []
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Open remote topics stay outside the repeated-merge corridor")
+    func remoteTipsStayOutsideMergeCorridor() throws {
+        var notation = "r0\ns0(r0) - s1 - s2<stable>\nd0(r0) - d1 - d2 - d3 - d4 - d5 - d6\nm0(d6,s1)\nd7(d6,m0)<develop>"
+        for index in 0..<6 {
+            notation += "\ntopic\(index)(d3)[origin/topic-\(index)]"
+        }
+        try withGraph(notation, virtual: true) { graph, history in
+            let develop = try x("d7", graph, history)
+            let stable = try x("s2", graph, history)
+            #expect(stable == develop + 4)
+            for index in 0..<6 {
+                let position = try x("topic\(index)", graph, history)
+                #expect(position < develop)
+            }
+        }
+    }
+
+    @Test("Remote-only repositories retain trunks for unrelated histories")
+    func remoteOnlyHistory() throws {
+        let notation = "a0 - a1 - a2 - a3[origin/main]\nf0(a1) - f1[origin/topic]\nz0 - z1[origin/unrelated]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let main = try x("a3", graph, history)
+            let unrelated = try x("z1", graph, history)
+            let topic = try x("f1", graph, history)
+            #expect(main < unrelated)
+            #expect(topic < main)
+            for case let layer as GILayer in graph.layers {
+                let nodes = try #require(layer.nodes as? [GINode])
+                let positions = try nodes.map { try #require($0.value(forKey: "x") as? Double) }
+                #expect(Set(positions).count == positions.count)
+            }
+        }
+    }
+
     @Test("Multiple concurrent spin-offs terminate with distinct positions")
     func concurrentSpinOffs() throws {
         let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<stable>\nd0(r0) - d1<develop>\nf0(a3) - f1\ng0(a3) - g1\nh0(a3) - h1\na9(a8,f1,g1,h1)<stable>"
