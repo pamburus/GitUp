@@ -6,7 +6,7 @@ public final class GICompactRowRelaxation: NSObject {
     @objc public let minimumRows: [NSNumber: NSNumber]
     @objc public let changed: Bool
 
-    @objc public init(nodes: [GINode], lines: [GILine], columns: [NSNumber: NSNumber]) {
+    @objc public init(nodes: [GINode], lines: [GILine]) {
         var rows: [NSNumber: NSNumber] = [:]
         for node in nodes where !node.isDummy {
             if let commit = node.commit {
@@ -19,25 +19,26 @@ public final class GICompactRowRelaxation: NSObject {
             guard let source = path.first, !source.isDummy,
                   source.primaryLine !== line, !line.isBranchMainLine,
                   let sourceCommit = source.commit else { continue }
-            var movable: [GCHistoryCommit] = []
+            var movable: [GINode] = []
             var members: Set<NSNumber> = []
             for node in path.dropFirst() where !node.isDummy {
                 if node.primaryLine !== line { break }
                 if let commit = node.commit {
-                    movable.append(commit)
+                    movable.append(node)
                     members.insert(NSNumber(value: commit.autoIncrementID))
                 }
             }
-            guard let first = movable.first else { continue }
+            guard let firstNode = movable.first, let first = firstNode.commit else { continue }
             let sourceKey = NSNumber(value: sourceCommit.autoIncrementID)
             let firstKey = NSNumber(value: first.autoIncrementID)
             let sourceRow = rows[sourceKey]?.intValue ?? 0
             let firstRow = rows[firstKey]?.intValue ?? 0
-            let required = ceil(abs((columns[firstKey]?.doubleValue ?? 0) - (columns[sourceKey]?.doubleValue ?? 0)))
+            let required = ceil(abs(firstNode.x - source.x))
             var shift = Int(required) - (firstRow - sourceRow)
             if shift <= 0 { continue }
             // Every parent outside the movable sequence bounds the delay.
-            for commit in movable {
+            for node in movable {
+                guard let commit = node.commit else { continue }
                 let row = rows[NSNumber(value: commit.autoIncrementID)]?.intValue ?? 0
                 for case let parent as GCHistoryCommit in commit.parents ?? [] {
                     let key = NSNumber(value: parent.autoIncrementID)
@@ -47,7 +48,8 @@ public final class GICompactRowRelaxation: NSObject {
                 }
             }
             if shift <= 0 { continue }
-            for commit in movable {
+            for node in movable {
+                guard let commit = node.commit else { continue }
                 let key = NSNumber(value: commit.autoIncrementID)
                 rows[key] = NSNumber(value: (rows[key]?.intValue ?? 0) + shift)
             }
