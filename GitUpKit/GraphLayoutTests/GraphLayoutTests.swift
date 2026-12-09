@@ -15,6 +15,41 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift trunk waits retain initial and preceding real lanes")
+    func swiftTrunkWaitsPreserveRealCommitLanes() throws {
+        let notation = "r0 - r1 - r2<master>\ns0(r2) - s1<stable>\nd0(r2) - d1 - d2 - d3 - d4<develop>"
+        try withGraph(notation, virtual: true) { graph, history in
+            let stable = try #require(graph.node(for: history.mockCommit(withName: "s0")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r2")))
+            let line = try #require(stable.primaryLine)
+            let nodes = try #require(line.nodes as? [GINode])
+            let columns = nodes.map { NSNumber(value: $0.layer.index * 10) }
+            let stableIndex = try #require(nodes.firstIndex(of: stable))
+            let rootIndex = try #require(nodes.firstIndex(of: root))
+            let waits = GICompactPathAnalysis.trunkWaitLanes(in: line, columns: columns, initialLane: 99)
+            let waiting = nodes.indices.filter { $0 > stableIndex && $0 < rootIndex && nodes[$0].isDummy && nodes[$0].primaryLine === line }
+            #expect(!waiting.isEmpty)
+            for index in waiting { #expect(waits[NSNumber(value: index)] == columns[stableIndex]) }
+            #expect(waits[NSNumber(value: stableIndex)] == nil)
+            let firstReal = try #require(nodes.firstIndex { !$0.isDummy })
+            let prefix = nodes.indices.filter { $0 < firstReal && nodes[$0].primaryLine === line }
+            for index in prefix { #expect(waits[NSNumber(value: index)] == 99) }
+        }
+    }
+
+    @Test("Swift trunk marker prefixes use their initial lane")
+    func swiftTrunkWaitsPreserveInitialLane() throws {
+        try withGraph("a0 - a1 - a2<older> - a3 - a4<main>", compact: false, virtual: true) { graph, _ in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let branch = try #require(branches.first { $0.tipNode.isDummy })
+            let line = try #require(branch.mainLine)
+            let nodes = try #require(line.nodes as? [GINode])
+            let columns = Array(repeating: NSNumber(value: 5), count: nodes.count)
+            let waits = GICompactPathAnalysis.trunkWaitLanes(in: line, columns: columns, initialLane: 99)
+            #expect(waits[0] == 99)
+        }
+    }
+
     @Test("Swift placement paths exclude owned real commits and stop at satellite attachments")
     func swiftPlacementPathPreservesAttachment() throws {
         try withGraph("a0 - a1 - a2 - a3<main>\nf0(a1) - f1 - f2[origin/topic]", compact: false, virtual: true) { graph, history in
