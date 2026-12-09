@@ -403,6 +403,57 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A remote integration tip stays between the trunks it connects")
+    func remoteMergeTipUsesCorridor() throws {
+        let notation = "r0\ns0(r0) - s1 - s2<stable>\nd0(r0) - d1 - d2 - d3<develop>\nm0(d3,s2)[origin/integration]\nf0(d3)[origin/topic]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let develop = try x("d3", graph, history)
+            let stable = try x("s2", graph, history)
+            let merge = try x("m0", graph, history)
+            let feature = try x("f0", graph, history)
+            #expect(merge > develop && merge < stable)
+            #expect(feature < develop)
+        }
+    }
+
+    @Test("Ancestor remote tips and sibling topics use opposite sides of their shared path")
+    func relatedRemoteTipsAvoidCrossing() throws {
+        let notation = "z0\nd0(z0) - d1 - d2 - d3 - d4 - d5<develop>\ns0(z0) - s1<stable>\na0(d2)[origin/renovate]\nf0(a0)[origin/automerge]\nr0(a0) - r1[origin/rehearsal]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let rehearsal = try x("r1", graph, history)
+            let feature = try x("f0", graph, history)
+            let branch = try #require((graph.branches as? [GIBranch])?.first { branch in
+                (branch.remoteBranches as? [GCHistoryRemoteBranch])?.contains { $0.name == "origin/renovate" } == true
+            })
+            let virtualTip = try #require(branch.tipNode.value(forKey: "x") as? Double)
+            #expect((virtualTip - rehearsal) * (feature - rehearsal) < 0)
+        }
+    }
+
+    @Test("Hidden ancestor tips do not demand extra satellite side room")
+    func hiddenAncestorTipDoesNotBlockPlacement() throws {
+        let notation = "r0\nd0(r0) - d1 - d2 - d3 - d4\nf0(r0)[origin/base]\nf1(f0)[origin/topic]\ng0(f0)\nd5(d4,g0)<develop>"
+        try withGraph(notation) { graph, history in
+            let topic = try x("f1", graph, history)
+            let trunk = try x("d5", graph, history)
+            #expect(topic < trunk)
+        }
+    }
+
+    @Test("Crowded remote families preserve opposite sides during nested routing")
+    func crowdedRemoteFamilyUsesBothSides() throws {
+        let notation = "z0\nd0(z0) - d1 - d2 - d3 - d4 - d5 - d6 - d7 - d8 - d9 - d10<develop>\ns0(z0) - s1<stable>\na0(d2)[origin/renovate]\nf0(a0)[origin/automerge]\nr0(a0) - r1[origin/rehearsal]\nt0(d8) - t1 - t2 - t3[origin/unrelated-topic]"
+        try withGraph(notation, virtual: true) { graph, history in
+            let rehearsal = try x("r1", graph, history)
+            let feature = try x("f0", graph, history)
+            let branch = try #require((graph.branches as? [GIBranch])?.first { branch in
+                (branch.remoteBranches as? [GCHistoryRemoteBranch])?.contains { $0.name == "origin/renovate" } == true
+            })
+            let virtualTip = try #require(branch.tipNode.value(forKey: "x") as? Double)
+            #expect((virtualTip - rehearsal) * (feature - rehearsal) < 0)
+        }
+    }
+
     @Test("Multiple concurrent spin-offs terminate with distinct positions")
     func concurrentSpinOffs() throws {
         let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<stable>\nd0(r0) - d1<develop>\nf0(a3) - f1\ng0(a3) - g1\nh0(a3) - h1\na9(a8,f1,g1,h1)<stable>"

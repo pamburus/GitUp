@@ -1159,7 +1159,7 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
 }
 
 // Lays out the title of the branch without the hidden branch names and returns it retained, with a NULL frame if the title is empty
-static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* color, NSSet* hiddenBranchNames) {
+static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* color, GIGraphOptions options, NSSet* hiddenBranchNames) {
   // Cache common format for multiline string
   static NSMutableDictionary* multilineTitleAttributes = nil;
   if (multilineTitleAttributes == nil) {
@@ -1186,19 +1186,22 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
   NSMutableAttributedString* multilineTitle = [[NSMutableAttributedString alloc] initWithString:@""];
   [multilineTitle beginEditing];
 
+  NSMutableSet* displayedUpstreams = [NSMutableSet set];
   for (GCHistoryLocalBranch* localBranch in branch.localBranches) {
     if ([hiddenBranchNames containsObject:localBranch.fullName]) {
       continue;
     }
     NSString* branchName = localBranch.name;
+    GCBranch* upstream = localBranch.upstream;
+    BOOL inlineUpstream = (options & kGIGraphOption_CompactLayout) && upstream;
     NSRange branchNameRange = NSMakeRange(multilineTitle.length, branchName.length);
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"%@\n", branchName], multilineTitleAttributes);
+    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(inlineUpstream ? @"%@ → " : @"%@\n"), branchName], multilineTitleAttributes);
     [multilineTitle addAttribute:NSFontAttributeName value:(id)boldFont range:branchNameRange];
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
 
-    GCBranch* upstream = localBranch.upstream;
     if (upstream) {
-      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"⬅ %@\n", upstream.name], multilineTitleAttributes);
+      [displayedUpstreams addObject:upstream.fullName];
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(inlineUpstream ? @"%@\n" : @"⬅ %@\n"), upstream.name], multilineTitleAttributes);
 
       NSString* upstreamName = [upstream isKindOfClass:GCRemoteBranch.class] ? [(GCRemoteBranch*)upstream branchName] : upstream.name;
       NSRange upstreamNameRange = NSMakeRange(multilineTitle.length - upstreamName.length - 1, upstreamName.length);  // -1 to exclude '\n'
@@ -1208,12 +1211,15 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
-  BOOL hasRemoteBranches = NO;
+  NSUInteger additionalRemotes = 0;
   for (GCHistoryRemoteBranch* remoteBranch in branch.remoteBranches) {
     if ([hiddenBranchNames containsObject:remoteBranch.fullName]) {
       continue;
     }
-    hasRemoteBranches = YES;
+    if ((options & kGIGraphOption_CompactLayout) && [displayedUpstreams containsObject:remoteBranch.fullName]) {
+      continue;
+    }
+    ++additionalRemotes;
     NSString* branchName = remoteBranch.branchName;
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"%@\n", remoteBranch.name], multilineTitleAttributes);
     NSRange branchNameRange = NSMakeRange(multilineTitle.length - branchName.length - 1, branchName.length);  // -1 to exclude '\n'
@@ -1221,7 +1227,7 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
   }
 
-  if (hasRemoteBranches) {
+  if (additionalRemotes) {
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
@@ -1265,10 +1271,10 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
 }
 
 // Returns the layout of the title of the branch, cached until the generation changes
-static GIBranchTitleLayout* _BranchTitleLayout(GIBranch* branch, NSColor* color, NSSet* hiddenBranchNames, NSUInteger generation) {
+static GIBranchTitleLayout* _BranchTitleLayout(GIBranch* branch, NSColor* color, GIGraphOptions options, NSSet* hiddenBranchNames, NSUInteger generation) {
   GIBranchTitleLayout* layout = objc_getAssociatedObject(branch, _associatedTitleLayoutKey);
   if (!layout || (layout.generation != generation)) {
-    layout = _CreateBranchTitleLayout(branch, color, hiddenBranchNames);
+    layout = _CreateBranchTitleLayout(branch, color, options, hiddenBranchNames);
     layout.generation = generation;
     objc_setAssociatedObject(branch, _associatedTitleLayoutKey, layout, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [layout release];
@@ -2004,7 +2010,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
       GINode* node = branch.tipNode;
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
-      GIBranchTitleLayout* titleLayout = _BranchTitleLayout(branch, node.color, _hiddenBranchNames, _titleLayoutGeneration);
+      GIBranchTitleLayout* titleLayout = _BranchTitleLayout(branch, node.color, _graph.options, _hiddenBranchNames, _titleLayoutGeneration);
       _DrawBranchTitle(context, x, y, &previousBranchCorner, titleLayout, node.color, dirtyRect);
     }
   }
