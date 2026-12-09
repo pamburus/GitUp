@@ -87,8 +87,6 @@
 - (void)_scrollToRight;
 @end
 
-static CGSize _CompactTitleSize(GIGraph* graph);
-
 static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 
 @implementation GIGraphView {
@@ -215,7 +213,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
   GICompactViewMetrics* compactMetrics = nil;
   if (_graph.options & kGIGraphOption_CompactLayout) {
     [self _updateCompactSpans];
-    compactMetrics = [[GICompactViewMetrics alloc] initWithNodes:_graph.nodes graphSize:_graph.size titleSize:_CompactTitleSize(_graph)];
+    compactMetrics = [[GICompactViewMetrics alloc] initWithNodes:_graph.nodes graphSize:_graph.size titleSize:[GICompactBranchTitles sizeFor:_graph.branches]];
     _horizontalInset = compactMetrics.horizontalInset;
   }
   _minSize = compactMetrics ? compactMetrics.minimumSize : NSMakeSize(MAX(CONVERT_X(_graph.size.width + 1) + kSelectedLabelMaxWidth, _horizontalInset + titleWidth + 12), CONVERT_Y(_graph.size.height) + titleSpacing);
@@ -1076,7 +1074,7 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
                         colorForNode:^NSColor*(GINode* node) { return node.color; }];
 }
 
-static NSMutableAttributedString* _CreateBranchTitle(GIBranch* branch, NSColor* color, GIGraphOptions options, NSDictionary** attributes) {
+static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint* previousBranchCorner, GIBranch* branch, NSColor* color, GIGraphOptions options) {
   // Cache common format for multiline string
   static NSMutableDictionary* multilineTitleAttributes = nil;
   if (multilineTitleAttributes == nil) {
@@ -1103,36 +1101,26 @@ static NSMutableAttributedString* _CreateBranchTitle(GIBranch* branch, NSColor* 
   NSMutableAttributedString* multilineTitle = [[NSMutableAttributedString alloc] initWithString:@""];
   [multilineTitle beginEditing];
 
-  NSMutableSet* displayedUpstreams = [NSMutableSet set];
   for (GCHistoryLocalBranch* localBranch in branch.localBranches) {
     NSString* branchName = localBranch.name;
-    GCBranch* upstream = localBranch.upstream;
-    BOOL inlineUpstream = (options & kGIGraphOption_CompactLayout) && upstream;
     NSRange branchNameRange = NSMakeRange(multilineTitle.length, branchName.length);
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(inlineUpstream ? @"%@ → " : @"%@\n"), branchName], multilineTitleAttributes);
+    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"%@\n", branchName], multilineTitleAttributes);
     [multilineTitle addAttribute:NSFontAttributeName value:(id)boldFont range:branchNameRange];
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
 
+    GCBranch* upstream = localBranch.upstream;
     if (upstream) {
-      [displayedUpstreams addObject:upstream.fullName];
-      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(inlineUpstream ? @"%@\n" : @"⬅ %@\n"), upstream.name], multilineTitleAttributes);
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"⬅ %@\n", upstream.name], multilineTitleAttributes);
 
       NSString* upstreamName = [upstream isKindOfClass:GCRemoteBranch.class] ? [(GCRemoteBranch*)upstream branchName] : upstream.name;
       NSRange upstreamNameRange = NSMakeRange(multilineTitle.length - upstreamName.length - 1, upstreamName.length);  // -1 to exclude '\n'
       [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:upstreamNameRange];
     }
 
-    if (!(options & kGIGraphOption_CompactLayout)) {
-      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
-    }
+    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
-  NSUInteger additionalRemotes = 0;
   for (GCHistoryRemoteBranch* remoteBranch in branch.remoteBranches) {
-    if ((options & kGIGraphOption_CompactLayout) && [displayedUpstreams containsObject:remoteBranch.fullName]) {
-      continue;
-    }
-    ++additionalRemotes;
     NSString* branchName = remoteBranch.branchName;
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"%@\n", remoteBranch.name], multilineTitleAttributes);
     NSRange branchNameRange = NSMakeRange(multilineTitle.length - branchName.length - 1, branchName.length);  // -1 to exclude '\n'
@@ -1140,10 +1128,8 @@ static NSMutableAttributedString* _CreateBranchTitle(GIBranch* branch, NSColor* 
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
   }
 
-  if (additionalRemotes) {
-    if (!(options & kGIGraphOption_CompactLayout)) {
-      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
-    }
+  if (branch.remoteBranches.count) {
+    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
   for (GCHistoryTag* tag in branch.tags) {
@@ -1155,30 +1141,10 @@ static NSMutableAttributedString* _CreateBranchTitle(GIBranch* branch, NSColor* 
   }
 
   if (branch.tags.count) {
-    if (!(options & kGIGraphOption_CompactLayout)) {
-      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
-    }
+    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
   [multilineTitle endEditing];
-  if (attributes) {
-    *attributes = multilineTitleAttributes;
-  }
-  return multilineTitle;
-}
-
-static CGSize _CompactTitleSize(GIGraph* graph) {
-  return [GICompactBranchTitles sizeFor:graph.branches];
-}
-
-static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint* previousBranchCorner, NSMutableArray<NSValue*>* titleRowBounds, GIBranch* branch, NSColor* color, GIGraphOptions options) {
-  if (options & kGIGraphOption_CompactLayout) {
-    [GICompactBranchTitles drawWithContext:context x:x y:y previousRows:titleRowBounds branch:branch color:color];
-    return;
-  }
-
-  NSDictionary* multilineTitleAttributes = nil;
-  NSMutableAttributedString* multilineTitle = _CreateBranchTitle(branch, color, options, &multilineTitleAttributes);
   if (multilineTitle.length == 0) {
     [multilineTitle release];
     return;  // This should only happen if we have a detached HEAD with no other references pointing to the commit
@@ -1202,10 +1168,6 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
   // Make a transform copy to calculate rotated corner coordinates
   CGAffineTransform transform = CGAffineTransformRotate(CGAffineTransformTranslate(CGAffineTransformIdentity, x, y), radians);
 
-  // All titles have the same rotation. Compare individual glyph rows in a
-  // common unrotated space instead of treating a multiline block as one corner.
-  CGPoint titleOrigin = CGPointApplyAffineTransform(CGPointMake(x, y), CGAffineTransformMakeRotation(-radians));
-  NSUInteger previousRowCount = titleRowBounds.count;
   // Draw text and separators
   NSColor* separatorColor = [color colorWithAlphaComponent:0.6];
   CGFloat lastLineWidth = 0.0;
@@ -1241,19 +1203,8 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
 #endif
 
     // Max width will be reduced if it crosses titles of the next branch
-    CGFloat maxBranchTitleWidth = titleRowBounds ? CGFLOAT_MAX : kMaxBranchTitleWidth;
-    CGRect glyphBounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
-    CGRect rowBounds = CGRectOffset(glyphBounds, titleOrigin.x + origin.x, titleOrigin.y + origin.y);
-    if (titleRowBounds) {
-      for (NSUInteger row = 0; row < previousRowCount; ++row) {
-        CGRect neighbour = [titleRowBounds[row] rectValue];
-        if ((CGRectGetMaxY(rowBounds) + 1 > CGRectGetMinY(neighbour)) &&
-            (CGRectGetMinY(rowBounds) - 1 < CGRectGetMaxY(neighbour)) &&
-            (CGRectGetMaxX(neighbour) > CGRectGetMinX(rowBounds))) {
-          maxBranchTitleWidth = MIN(maxBranchTitleWidth, MAX(0, CGRectGetMinX(neighbour) - titleOrigin.x - origin.x - 2));
-        }
-      }
-    } else if (previousBranchCorner) {
+    CGFloat maxBranchTitleWidth = kMaxBranchTitleWidth;
+    if (previousBranchCorner) {
       // Calculate the bottom-right coordinates for current line in rotated context
       CGPoint currentTitleCorner = CGPointMake(origin.x + lineWidth, origin.y - descent);
       CGPoint rotatedTitleCorner = CGPointApplyAffineTransform(currentTitleCorner, transform);
@@ -1285,10 +1236,6 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
       }
     }
 
-    if (titleRowBounds && maxBranchTitleWidth > 0) {
-      rowBounds.size.width = MIN(rowBounds.size.width, maxBranchTitleWidth);
-      [titleRowBounds addObject:[NSValue valueWithRect:rowBounds]];
-    }
     // Remember last line width for the next separator below
     lastLineWidth = MIN(lineWidth, maxBranchTitleWidth);
   }
@@ -1920,7 +1867,11 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
       GINode* node = branch.tipNode;
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
-      _DrawBranchTitle(context, x, y, &previousBranchCorner, titleRowBounds, branch, node.color, graphOptions);
+      if (graphOptions & kGIGraphOption_CompactLayout) {
+        [GICompactBranchTitles drawWithContext:context x:x y:y previousRows:titleRowBounds branch:branch color:node.color];
+      } else {
+        _DrawBranchTitle(context, x, y, &previousBranchCorner, branch, node.color, graphOptions);
+      }
     }
   }
 
