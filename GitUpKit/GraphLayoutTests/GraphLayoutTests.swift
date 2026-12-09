@@ -6,6 +6,48 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
+    @Test("Swift trunk selection handles empty input")
+    func swiftTrunkSelectionHandlesEmptyInput() {
+        let selection = GICompactBranchSelection(rankedBranches: [])
+        #expect(selection.trunkBranches.isEmpty)
+        #expect(selection.satelliteBranches.isEmpty)
+        #expect(selection.satelliteAnchors.isEmpty)
+    }
+
+    @Test("Swift trunk selection keeps related remote paths beside local trunks")
+    func swiftTrunkSelectionPreservesLocalTrunks() throws {
+        let notation = "a0 - a1 - a2<main>\nf0(a1) - f1[origin/topic]\nu0 - u1 - u2 - u3[origin/unrelated]"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            let main = try #require(history.mockCommit(withName: "a2"))
+            let remote = try #require(history.mockCommit(withName: "f1"))
+            let unrelated = try #require(history.mockCommit(withName: "u3"))
+            let anchor = try #require(history.mockCommit(withName: "a1"))
+            #expect(selection.trunkBranches.map { $0.tipNode.commit } == [unrelated, main])
+            #expect(selection.satelliteBranches.map { $0.tipNode.commit } == [remote])
+            #expect(selection.satelliteAnchors.count == 1)
+            #expect(selection.satelliteAnchors[NSNumber(value: remote.autoIncrementID)] === anchor)
+        }
+    }
+
+    @Test("Swift remote-only selection keeps independent histories and anchors ancestor tips")
+    func swiftTrunkSelectionPreservesRemoteOnlyHistories() throws {
+        let notation = "a0 - a1[origin/old] - a2[origin/new]\nb0 - b1[origin/independent]"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranking = GICompactBranchRanking(branches: branches)
+            let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            let newest = try #require(history.mockCommit(withName: "a2"))
+            let older = try #require(history.mockCommit(withName: "a1"))
+            let independent = try #require(history.mockCommit(withName: "b1"))
+            #expect(selection.trunkBranches.map { $0.tipNode.commit } == [newest, independent])
+            #expect(selection.satelliteBranches.map { $0.tipNode.commit } == [older])
+            #expect(selection.satelliteAnchors[NSNumber(value: older.autoIncrementID)] === older)
+        }
+    }
+
     @Test("Swift ranking handles an empty branch list")
     func swiftRankingHandlesEmptyInput() {
         let ranking = GICompactBranchRanking(branches: [])
