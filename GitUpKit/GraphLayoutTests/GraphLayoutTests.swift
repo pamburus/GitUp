@@ -1,17 +1,18 @@
 import Foundation
+import AppKit
 import Testing
 import GitUpKit
 
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
-    private func withGraph(_ notation: String, compact: Bool = true, _ check: (GIGraph, GCHistory) throws -> Void) throws {
+    private func withGraph(_ notation: String, compact: Bool = true, virtual: Bool = false, _ check: (GIGraph, GCHistory) throws -> Void) throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
         let repository = try GCRepository(newLocalRepository: path, bare: true)
         defer { try? FileManager.default.removeItem(atPath: path) }
         _ = try repository.createMockCommitHierarchy(fromNotation: notation, force: true)
         let history = try repository.loadHistory(using: .none)
-        let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: compact ? 32 : 0)))
+        let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: (compact ? 32 : 0) | (virtual ? 1 : 0))))
         try check(graph, history)
     }
 
@@ -243,6 +244,62 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Shared history renders its owning trunk color before divergence")
+    func sharedHistoryStrokeColor() throws {
+        let notation = "r0 - r1 - r2<master>\ns0(r2) - s1<stable>\nd0(r2) - d1 - d2 - d3 - d4<develop>"
+        try withGraph(notation, virtual: true) { graph, history in
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let shared = try #require(graph.node(for: history.mockCommit(withName: "r1")))
+            let expected = try #require((shared.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            // Reproduce the original builder retaining stable's drawing-line
+            // identity after compact layout assigns shared ancestry to develop.
+            let stable = try #require(graph.node(for: history.mockCommit(withName: "s1")))
+            let stableColor = try #require(stable.value(forKey: "color") as? NSColor)
+            let originalLine = try #require(shared.value(forKey: "primaryLine") as? NSObject)
+            originalLine.setValue(stableColor, forKey: "color")
+            #expect(stableColor != (shared.value(forKey: "color") as? NSColor))
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let start = view.position(for: shared)
+            let end = view.position(for: root)
+            let point = NSPoint(x: start.x, y: (start.y + end.y) / 2)
+            let scaleX = Double(bitmap.pixelsWide) / view.bounds.width
+            let scaleY = Double(bitmap.pixelsHigh) / view.bounds.height
+            let pixel = try #require(bitmap.colorAt(x: Int(point.x * scaleX), y: bitmap.pixelsHigh - 1 - Int(point.y * scaleY))?.usingColorSpace(.deviceRGB))
+            #expect(abs(pixel.redComponent - expected.redComponent) < 0.05)
+            #expect(abs(pixel.greenComponent - expected.greenComponent) < 0.05)
+            #expect(abs(pixel.blueComponent - expected.blueComponent) < 0.05)
+        }
+    }
+
+    @Test("Stable keeps its color through waiting rows until the shared ancestor")
+    func stableWaitingStrokeColor() throws {
+        let notation = "r0 - r1 - r2<master>\ns0(r2) - s1<stable>\nd0(r2) - d1 - d2 - d3 - d4<develop>"
+        try withGraph(notation, virtual: true) { graph, history in
+            let stable = try #require(graph.node(for: history.mockCommit(withName: "s0")))
+            let expected = try #require((stable.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            let nodes = try #require(stable.primaryLine.nodes as? [GINode])
+            let pair = try #require(zip(nodes, nodes.dropFirst()).first { child, parent in
+                child.isDummy && parent.isDummy && child.layer.index > stable.layer.index
+            })
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let start = view.position(for: pair.0)
+            let end = view.position(for: pair.1)
+            let point = NSPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+            let scaleX = Double(bitmap.pixelsWide) / view.bounds.width
+            let scaleY = Double(bitmap.pixelsHigh) / view.bounds.height
+            let pixel = try #require(bitmap.colorAt(x: Int(point.x * scaleX), y: bitmap.pixelsHigh - 1 - Int(point.y * scaleY))?.usingColorSpace(.deviceRGB))
+            #expect(abs(pixel.redComponent - expected.redComponent) < 0.05)
+            #expect(abs(pixel.greenComponent - expected.greenComponent) < 0.05)
+            #expect(abs(pixel.blueComponent - expected.blueComponent) < 0.05)
+        }
+    }
+
     @Test("Every merge stays above all parents")
     func mergeTimelineOrder() throws {
         try withGraph("r0 - a1(r0) - a2<alpha>\nb0(r0) - b1<beta>\nc0(r0) - c1<gamma>\nm0(a2,b1,c1)<merged>") { graph, history in
@@ -252,6 +309,18 @@ struct GraphLayoutTests {
                     let parent = try #require(graph.node(for: parentCommit))
                     #expect(child.layer.index < parent.layer.index)
                 }
+            }
+        }
+    }
+
+    @Test("Sequential spin-offs reuse the left lane when they share a trunk endpoint")
+    func sequentialSpinOffsPreferSameSide() throws {
+        let notation = "r0 - a1(r0) - a2\nf0(a1)\na3(a2,f0)\ng0(a3)\na4(a3,g0) - a5 - a6<stable>\nd0(r0) - d1<develop>"
+        try withGraph(notation) { graph, history in
+            let trunk = try x("a6", graph, history)
+            for name in ["f0", "g0"] {
+                let position = try x(name, graph, history)
+                #expect(position == trunk - 1)
             }
         }
     }

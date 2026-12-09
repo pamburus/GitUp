@@ -669,7 +669,10 @@
     if (spinOff) {
       GINode* first = line.nodes.firstObject;
       GINode* last = line.nodes.lastObject;
-      range = NSMakeRange(first.layer.index, last.layer.index - first.layer.index + 1);
+      // Endpoints occupy the trunk, not this side lane. Two consecutive
+      // spin-offs can share a trunk commit and reuse the same side without
+      // their curved connections overlapping.
+      range = NSMakeRange(first.layer.index + 1, last.layer.index - first.layer.index - 1);
     }
     NSUInteger searchLimit = 2 * (occupied.count + trunk * spacing + 2);
     for (NSUInteger distance = 0;; ++distance) {
