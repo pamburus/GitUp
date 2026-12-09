@@ -15,6 +15,33 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift merge connector eligibility retains ownership and outside-lane checks", arguments: [-1.0, 1.0])
+    func swiftMergeConnectorEligibility(direction: Double) throws {
+        let main = "r0 - a1(r0)" + (2...12).map { " - a\($0)" }.joined() + "<main>"
+        try withGraph(main + "\nf0(a1) - f1 - f2\nm0(f2,a2)[origin/topic]", compact: false, virtual: true) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m0")))
+            let destination = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let connector = try #require((graph.lines as? [GILine])?.first {
+                ($0.nodes.first as? GINode) === source && ($0.nodes as? [GINode])?.contains { $0 === destination } == true
+            })
+            let nodes = try #require(connector.nodes as? [GINode])
+            let end = try #require(nodes.firstIndex { $0 === destination })
+            #expect(end >= 2)
+            let sourceCommit = try #require(source.commit)
+            let destinationCommit = try #require(destination.commit)
+            let sourceKey = NSNumber(value: sourceCommit.autoIncrementID)
+            let destinationKey = NSNumber(value: destinationCommit.autoIncrementID)
+            var columns = Array(repeating: NSNumber(value: 6 * direction), count: nodes.count)
+            columns[0] = 0
+            columns[end] = NSNumber(value: 4 * direction)
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0], columns: columns) == NSNumber(value: end))
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [:], columns: columns) == nil)
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0, sourceKey: 0], columns: columns) == nil)
+            for index in 1..<end { columns[index] = NSNumber(value: 2 * direction) }
+            #expect(GICompactPathAnalysis.mergeConnectorEnd(in: connector, owners: [destinationKey: 0], columns: columns) == nil)
+        }
+    }
+
     @Test("Swift obstacle grouping coalesces only consecutive vertical segments")
     func swiftObstacleGroupingPreservesSegments() {
         func ranges(_ columns: [NSNumber]) -> [NSRange] {

@@ -3,6 +3,37 @@ import Foundation
 /// Inspects paths and connector geometry without changing graph state.
 @objc(GICompactPathAnalysis)
 public final class GICompactPathAnalysis: NSObject {
+    /// Returns the real secondary-parent endpoint of a pure connector whose
+    /// waiting lane was pushed outside its endpoints by occupied columns.
+    @objc public static func mergeConnectorEnd(
+        in line: GILine,
+        owners: [NSNumber: NSNumber],
+        columns: [NSNumber]
+    ) -> NSNumber? {
+        guard let nodes = line.nodes as? [GINode], nodes.count == columns.count,
+              let source = nodes.first, !line.isBranchMainLine, !source.isDummy,
+              let sourceCommit = source.commit else { return nil }
+        var end = 1
+        while end < nodes.count && nodes[end].isDummy { end += 1 }
+        guard end < nodes.count, end >= 2,
+              let destinationCommit = nodes[end].commit,
+              owners[NSNumber(value: sourceCommit.autoIncrementID)] == nil,
+              owners[NSNumber(value: destinationCommit.autoIncrementID)] != nil else { return nil }
+        let parents = sourceCommit.parents as? [GCHistoryCommit] ?? []
+        guard parents.contains(where: { $0.isEqual(to: destinationCommit) }),
+              parents.first?.isEqual(to: destinationCommit) != true else { return nil }
+        let lower = min(columns[0].doubleValue, columns[end].doubleValue)
+        let upper = max(columns[0].doubleValue, columns[end].doubleValue)
+        guard !(upper <= lower) else { return nil }
+        var outside = false
+        for index in 1..<end {
+            guard nodes[index].isDummy, nodes[index].primaryLine === line else { return nil }
+            let lane = columns[index].doubleValue
+            outside = outside || lane < lower || lane > upper
+        }
+        return outside ? NSNumber(value: end) : nil
+    }
+
     /// Coalesces vertical waiting runs so long histories do not multiply
     /// crossing checks. Each range runs from its first to last node index.
     @objc public static func obstacleRanges(columns: [NSNumber]) -> [NSValue] {
