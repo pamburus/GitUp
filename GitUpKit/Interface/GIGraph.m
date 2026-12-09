@@ -642,17 +642,13 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     BOOL ancestorFan = projectedTipAnchor || (satelliteAnchor && ![relatedSatellites containsObject:line.branch] && [grouping joinsAncestorFan:satelliteAnchor]);
     BOOL projectedLabelPadding = line.branchMainLine && [multilineTipCommits containsObject:@(tipNode.commit.autoIncrementID)];
     if (line.branchMainLine && !satelliteAnchor) {
-      // The original drawing line can belong to a different branch than its
-      // real commits after shared ancestry is claimed. Keep dummy waits with
-      // the preceding real commit instead of sending them back to its old lane.
-      CGFloat lane = line.x;
-      for (GINode* node in line.nodes) {
-        if (!node.dummy) {
-          lane = node.x;
-        } else if (node.primaryLine == line) {
-          node.x = lane;
-          [reservations reserveWithLane:lane row:node.layer.index];
-        }
+      NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:line.nodes.count];
+      for (GINode* node in line.nodes) [columns addObject:@(node.x)];
+      NSDictionary<NSNumber*, NSNumber*>* waits = [GICompactPathAnalysis trunkWaitLanesIn:line columns:columns initialLane:line.x];
+      for (NSNumber* index in waits) {
+        GINode* node = line.nodes[index.unsignedIntegerValue];
+        node.x = waits[index].doubleValue;
+        [reservations reserveWithLane:node.x row:node.layer.index];
       }
       [positionedLines addObject:line];
       continue;

@@ -3,6 +3,23 @@ import Foundation
 /// Inspects paths and connector geometry without changing graph state.
 @objc(GICompactPathAnalysis)
 public final class GICompactPathAnalysis: NSObject {
+    /// Drawing-line ownership can differ from real-commit ownership. Keep
+    /// each owned dummy wait on the lane of the preceding real commit.
+    @objc public static func trunkWaitLanes(in line: GILine, columns: [NSNumber], initialLane: CGFloat) -> [NSNumber: NSNumber] {
+        let nodes = line.nodes as? [GINode] ?? []
+        precondition(nodes.count == columns.count)
+        var lane = NSNumber(value: Double(initialLane))
+        var waits: [NSNumber: NSNumber] = [:]
+        for (index, node) in nodes.enumerated() {
+            if !node.isDummy {
+                lane = columns[index]
+            } else if node.primaryLine === line {
+                waits[NSNumber(value: index)] = lane
+            }
+        }
+        return waits
+    }
+
     /// Side lanes exclude trunk endpoints, allowing consecutive spin-offs to
     /// reuse a lane. Satellite tips retain their first row for marker placement.
     @objc public static func reservationRange(
