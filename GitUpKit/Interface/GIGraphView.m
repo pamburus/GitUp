@@ -1255,6 +1255,12 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
       BOOL monotone = direction * (curve.firstControl.x - curve.start.x) >= 0 &&
                       direction * (curve.secondControl.x - curve.firstControl.x) >= 0 &&
                       direction * (curve.end.x - curve.secondControl.x) >= 0;
+      // A shortcut must preserve the routed bend points. A detour that goes
+      // past its destination and turns back needs separate local cubics;
+      // shortening a whole-connector curve would give those bends wrong spans.
+      for (NSUInteger i = 1; i <= mergeEnd && monotone; ++i) {
+        if (direction * (nodes[i].x - nodes[i - 1].x) < -kEpsilon) monotone = NO;
+      }
       if (width > kEpsilon && height <= 2 * sqrt(2) * width && monotone) {
         [arrivals removeAllObjects];
         arrivals[@(mergeEnd)] = [NSValue valueWithRange:NSMakeRange(0, mergeEnd)];

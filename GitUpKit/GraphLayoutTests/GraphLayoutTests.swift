@@ -1446,6 +1446,35 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A merge detour sizes each bend from its adjacent points", arguments: [-1.0, 1.0])
+    func mergeDetourKeepsLocalBendDimensions(direction: Double) throws {
+        let notation = "a0 - a1 - a2 - a3 - a4 - a5<main>\nm1(a5,a1)<topic>"
+        try withGraph(notation) { graph, history in
+            let child = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let allLines = try #require(graph.lines as? [GILine])
+            let connector = try #require(allLines.first { line in
+                !line.isBranchMainLine && (line.nodes.first as? GINode) === child && (line.nodes.last as? GINode) === parent
+            })
+            let nodes = try #require(connector.nodes as? [GINode])
+            #expect(nodes.count > 4)
+            for case let node as GINode in graph.nodes { node.setValue(5.0, forKey: "x") }
+            child.setValue(5.0 - 2 * direction, forKey: "x")
+            for node in nodes where node.isDummy { node.setValue(5.0 + 2 * direction, forKey: "x") }
+            let view = GIGraphView(frame: .zero)
+            view.graph = graph
+            let spans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let ranges = try #require(spans[NSValue(nonretainedObject: connector)])
+            let arrival = try #require(ranges.last?.rangeValue)
+            #expect(NSMaxRange(arrival) == nodes.count - 1)
+            let first = nodes[arrival.location]
+            let height = Double(parent.layer.index - first.layer.index)
+            let startX = try #require(first.value(forKey: "x") as? Double)
+            let endX = try #require(parent.value(forKey: "x") as? Double)
+            #expect(height <= ceil(abs(endX - startX)))
+        }
+    }
+
     @Test("Compact waiting spans ignore subpixel lane noise")
     func compactWaitingSpansIgnoreCoordinateNoise() throws {
         let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>"
