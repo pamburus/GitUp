@@ -1125,6 +1125,29 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Endpoint departures use diagonals only when connections occupy both sides", arguments: [false, true], [-1.0, 1.0])
+    func endpointDepartureAccountsForBothSides(opposite: Bool, direction: Double) throws {
+        try withGraph("r0 - a1(r0) - a2 - a3<main>\ns0(a1)\nm1(a3,s0)<topic>") { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let left = try #require(graph.node(for: history.mockCommit(withName: "a3")))
+            let right = try #require(graph.node(for: history.mockCommit(withName: "s0")))
+            for case let node as GINode in graph.nodes { node.setValue(5.0 - 4.0 * direction, forKey: "x") }
+            tip.setValue(5.0, forKey: "x")
+            tip.layer.setValue(-3.0, forKey: "y")
+            right.setValue(5.0 + (opposite ? 4.0 : -4.0) * direction, forKey: "x")
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let point = wideArrivalQuarterPoint(from: view.position(for: tip), to: view.position(for: left), diagonalStart: opposite, diagonalEnd: false)
+            let sx = Double(bitmap.pixelsWide) / view.bounds.width
+            let sy = Double(bitmap.pixelsHigh) / view.bounds.height
+            let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
+            let expected = try #require((tip.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            #expect(abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent) < 0.15)
+        }
+    }
+
     @Test("Branch endpoints keep vertical tangents with one or many commits", arguments: [1, 3, -3])
     func endpointUsesVerticalTangent(count: Int) throws {
         let length = abs(count)

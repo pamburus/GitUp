@@ -1063,6 +1063,7 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
 // At a branch endpoint the connector continues vertically through the dot,
 // even when its drawing line also contains older commits on the branch.
 static char _compactEndpointKey;
+static char _compactConnectionSidesKey;
 
 typedef struct {
   CGPoint start, firstControl, secondControl, end;
@@ -1078,16 +1079,20 @@ static GICompactCurve _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
   CGPoint end = _CompactGridPoint(nodes[last]);
   CGFloat drop = end.y - start.y;
   CGFloat direction = fabs(end.x - start.x) > kEpsilon ? copysign(1, end.x - start.x) : 0;
+  BOOL startSplits = [objc_getAssociatedObject(nodes[span.location], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
+  BOOL endSplits = [objc_getAssociatedObject(nodes[last], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
   CGFloat entrySlope = (!nodes[span.location].dummy &&
-                        ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue]) ? direction : 0;
+                        (startSplits ||
+                        ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue])) ? direction : 0;
   CGFloat exitSlope = (!nodes[last].dummy &&
-                       ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue]) ? direction : 0;
+                       (endSplits ||
+                       ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue])) ? direction : 0;
   // At a 45-degree lane change, diagonal handles are collinear with the
   // endpoints and collapse the curve to a straight stroke. Match adjacent
   // vertical segments so their joins remain smooth through the commit dots.
   if (fabs(fabs(end.x - start.x) - drop) < kEpsilon) {
-    if (span.location && fabs(nodes[span.location - 1].x - start.x) < kEpsilon) entrySlope = 0;
-    if (last + 1 < nodes.count && fabs(nodes[last + 1].x - end.x) < kEpsilon) exitSlope = 0;
+    if (!startSplits && span.location && fabs(nodes[span.location - 1].x - start.x) < kEpsilon) entrySlope = 0;
+    if (!endSplits && last + 1 < nodes.count && fabs(nodes[last + 1].x - end.x) < kEpsilon) exitSlope = 0;
   }
   CGFloat entry = drop / 2 / hypot(entrySlope, 1);
   CGFloat exit = drop / 2 / hypot(exitSlope, 1);
@@ -1166,6 +1171,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
 - (void)_updateCompactSpans {
   for (GINode* node in _graph.nodes) {
     objc_setAssociatedObject(node, &_compactEndpointKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(node, &_compactConnectionSidesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
   for (GILine* line in _graph.lines) {
     GINode* first = nil;
@@ -1181,6 +1187,22 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
     // connection joins history owned by another line, possibly after waiting.
     if (last && last != line.nodes.lastObject) {
       objc_setAssociatedObject(last, &_compactEndpointKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+  }
+  // A shared commit with connections on both sides must fan out diagonally,
+  // including when it is an endpoint of its owning branch.
+  for (GILine* line in _graph.lines) {
+    for (NSUInteger i = 1; i < line.nodes.count; ++i) {
+      GINode* child = line.nodes[i - 1];
+      GINode* parent = line.nodes[i];
+      CGFloat delta = parent.x - child.x;
+      if (fabs(delta) < kEpsilon) continue;
+      NSUInteger childSide = delta < 0 ? 1 : 2;
+      NSUInteger parentSide = delta < 0 ? 2 : 1;
+      NSUInteger childSides = [objc_getAssociatedObject(child, &_compactConnectionSidesKey) unsignedIntegerValue];
+      NSUInteger parentSides = [objc_getAssociatedObject(parent, &_compactConnectionSidesKey) unsignedIntegerValue];
+      objc_setAssociatedObject(child, &_compactConnectionSidesKey, @(childSides | childSide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(parent, &_compactConnectionSidesKey, @(parentSides | parentSide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
   }
   NSMutableDictionary<NSValue*, NSMutableDictionary<NSNumber*, NSValue*>*>* plans = [NSMutableDictionary dictionary];
