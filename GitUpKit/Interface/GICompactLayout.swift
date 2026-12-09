@@ -22,9 +22,26 @@ public final class GICompactLayoutResult: NSObject {
     }
 }
 
-/// One compact placement pass. Nil requests a retry with wider trunk spacing.
+/// Coordinates compact placement, including retries for crowded trunk corridors.
 @objc(GICompactLayout)
 public final class GICompactLayout: NSObject {
+    /// Release each pass's temporary tables before retrying, matching the
+    /// original autorelease-pool boundary and geometric spacing growth.
+    @objc public static func compute(
+        nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
+        mutation: any GICompactLayoutMutation
+    ) -> GICompactLayoutResult {
+        var spacing: UInt = 4
+        while true {
+            let result = autoreleasepool {
+                compute(nodes: nodes, layers: layers, lines: lines, branches: branches, spacing: spacing, mutation: mutation)
+            }
+            if let result { return result }
+            spacing &*= 2
+        }
+    }
+
+    /// One pass returns nil when its bounded lane search needs more room.
     @objc public static func compute(
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
         spacing: UInt, mutation: any GICompactLayoutMutation
