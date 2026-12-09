@@ -15,6 +15,40 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift ancestor fans include marker bounds and trunk continuations")
+    func swiftAncestorFanPreservesBounds() throws {
+        try withGraph("a0 - a1 - a2<older> - a3 - a4 - a5<newer> - a6 - a7 - a8<main>", compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            for (name, expected) in [("a0", false), ("a1", false), ("a2", true), ("a3", true), ("a5", true), ("a6", false), ("a8", true)] {
+                let anchor = try #require(history.mockCommit(withName: name))
+                #expect(groups.joinsAncestorFan(anchor) == expected)
+            }
+        }
+    }
+
+    @Test("A single ancestor marker includes only the trunk-tip continuation")
+    func swiftAncestorFanWithSingleMarker() throws {
+        try withGraph("a0 - a1 - a2<older> - a3 - a4<main>", compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            for (name, expected) in [("a1", false), ("a2", false), ("a3", false), ("a4", true)] {
+                let anchor = try #require(history.mockCommit(withName: name))
+                #expect(groups.joinsAncestorFan(anchor) == expected)
+            }
+        }
+    }
+
+    @Test("Ancestor fans stay with their owning trunk")
+    func swiftAncestorFanKeepsOwnersSeparate() throws {
+        let notation = "a0 - a1<older> - a2 - a3<newer> - a4<main>\nb0 - b1 - b2<other>"
+        try withGraph(notation, compact: false, virtual: true) { graph, history in
+            let groups = try sideGroups(for: graph)
+            for name in ["b0", "b1", "b2"] {
+                let anchor = try #require(history.mockCommit(withName: name))
+                #expect(!groups.joinsAncestorFan(anchor))
+            }
+        }
+    }
+
     @Test("Swift side grouping handles empty input")
     func swiftSideGroupingHandlesEmptyInput() {
         let ranking = GICompactBranchRanking(branches: [])
