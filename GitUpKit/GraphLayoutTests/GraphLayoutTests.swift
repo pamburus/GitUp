@@ -65,6 +65,86 @@ struct GraphLayoutTests {
         }
     }
 
+    private func compactLineBitmap(line: GILine, graph: GIGraph, dirtyRect: CGRect = CGRect(x: 0, y: 0, width: 512, height: 512), color: (GINode) -> NSColor) throws -> CGContext {
+        let context = try #require(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 512 * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        context.setShouldAntialias(false)
+        context.setLineWidth(11)
+        context.setLineJoin(.bevel)
+        context.setStrokeColor(NSColor.green.cgColor)
+        GICompactLineRenderer.draw(line: line, planner: GICompactCurvePlanner(graph: graph), context: context,
+                                   horizontalInset: 32, graphHeight: 12, dirtyRect: dirtyRect, colorForNode: color)
+        context.move(to: CGPoint(x: 400, y: 20))
+        context.addLine(to: CGPoint(x: 430, y: 20))
+        context.strokePath()
+        #expect(try compactPixel(context, x: 410, y: 24) == [0, 255, 0, 255])
+        #expect(try compactPixel(context, x: 410, y: 26)[3] == 0)
+        return context
+    }
+
+    private func compactPixel(_ context: CGContext, x: Int, y: Int) throws -> [UInt8] {
+        let data = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        let offset = (context.height - 1 - y) * context.bytesPerRow + x * 4
+        return Array(UnsafeBufferPointer(start: data + offset, count: 4))
+    }
+
+    @Test("Swift compact strokes switch color at real children and preserve caller state", arguments: [false, true])
+    func swiftCompactRendererRealChildColors(partial: Bool) throws {
+        try withGraph("a0 - a1 - a2<main>") { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let middle = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "a0")))
+            for case let node as GINode in graph.nodes { node.setValue(0.0, forKey: "x") }
+            let firstY = Int(30 + (12 - (tip.layer.y + middle.layer.y) / 2) * 30)
+            let secondY = Int(30 + (12 - (middle.layer.y + root.layer.y) / 2) * 30)
+            let dirty = partial ? CGRect(x: 25, y: secondY - 20, width: 14, height: 1) : CGRect(x: 0, y: 0, width: 512, height: 512)
+            let bitmap = try compactLineBitmap(line: tip.primaryLine, graph: graph, dirtyRect: dirty) { $0 === tip ? .red : .blue }
+            #expect(try compactPixel(bitmap, x: 32, y: secondY) == [0, 0, 255, 255])
+            #expect(try compactPixel(bitmap, x: 35, y: secondY)[3] == 255)
+            #expect(try compactPixel(bitmap, x: 37, y: secondY)[3] == 0)
+            if partial {
+                #expect(try compactPixel(bitmap, x: 32, y: firstY)[3] == 0)
+            } else {
+                #expect(try compactPixel(bitmap, x: 32, y: firstY) == [255, 0, 0, 255])
+            }
+        }
+    }
+
+    @Test("Swift compact strokes carry the last real child's color across dummy waits")
+    func swiftCompactRendererWaitingColor() throws {
+        try withGraph("r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>") { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let nodes = try #require(tip.primaryLine.nodes as? [GINode])
+            let hasWaitingNodes = nodes.contains { $0.isDummy }
+            #expect(hasWaitingNodes)
+            for case let node as GINode in graph.nodes { node.setValue(0.0, forKey: "x") }
+            let bitmap = try compactLineBitmap(line: tip.primaryLine, graph: graph) { $0 === tip ? .red : .blue }
+            let waiting = try #require(nodes.dropLast().last)
+            let y = Int(30 + (12 - (waiting.layer.y + root.layer.y) / 2) * 30)
+            #expect(try compactPixel(bitmap, x: 32, y: y) == [255, 0, 0, 255])
+        }
+    }
+
+    @Test("Swift compact virtual prefixes use thin dashed strokes")
+    func swiftCompactRendererVirtualPrefix() throws {
+        try withGraph("r0 - a1(r0)<old> - a2 - a3<main>", virtual: true) { graph, _ in
+            let lines = try #require(graph.lines as? [GILine])
+            let virtualLine = lines.first { $0.isVirtual }
+            let line = try #require(virtualLine)
+            let nodes = try #require(line.nodes as? [GINode])
+            let first = try #require(nodes.first)
+            let real = try #require(nodes.first(where: { !$0.isDummy }))
+            for case let node as GINode in graph.nodes { node.setValue(0.0, forKey: "x") }
+            let bitmap = try compactLineBitmap(line: line, graph: graph) { _ in .red }
+            let top = Int(30 + (12 - first.layer.y) * 30)
+            let bottom = Int(30 + (12 - real.layer.y) * 30)
+            let alphas = try ((bottom + 1)..<top).map { try compactPixel(bitmap, x: 32, y: $0)[3] }
+            #expect(alphas.contains(0) && alphas.contains(255))
+            for y in (bottom + 1)..<top { #expect(try compactPixel(bitmap, x: 35, y: y)[3] == 0) }
+        }
+    }
+
     private func sideGroups(for graph: GIGraph) throws -> GICompactSideGroups {
         let branches = try #require(graph.branches as? [GIBranch])
         let ranking = GICompactBranchRanking(branches: branches)

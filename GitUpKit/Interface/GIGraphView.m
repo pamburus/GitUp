@@ -1075,62 +1075,9 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
 }
 
 - (void)_drawCompactLine:(GILine*)line inContext:(CGContextRef)context clampedToRect:(CGRect)dirtyRect {
-  NSArray* nodes = line.nodes;
-  GINode* firstReal = _FirstRealNode(line);
-  GINode* first = nodes.firstObject;
-  GINode* incoming = nil;
-  if (line.childLine) {
-    for (NSUInteger i = 1; i < nodes.count; ++i) {
-      GINode* node = nodes[i];
-      if (!node.dummy) {
-        incoming = node;
-        break;
-      }
-    }
-  }
-  BOOL merge = incoming && first.commit.parents.count > 1 &&
-               ![first.commit.parents.firstObject isEqualToCommit:incoming.commit];
-  BOOL prefix = YES;
-  BOOL mergePrefix = merge;
-  NSColor* firstParentColor = firstReal.color;
-  for (NSValue* spanValue in _compactSpans[[NSValue valueWithNonretainedObject:line]]) {
-    NSRange span = spanValue.rangeValue;
-    NSUInteger childIndex = span.location;
-    NSUInteger i = NSMaxRange(span);
-    GINode* child = nodes[childIndex];
-    GINode* parent = nodes[i];
-    if (!child.dummy) {
-      firstParentColor = child.color;
-    }
-    if (child == firstReal) {
-      prefix = NO;
-    }
-    if (incoming && (child.layer.index >= incoming.layer.index)) {
-      mergePrefix = NO;
-    }
-    CGPoint start = [self positionForNode:child];
-    CGPoint end = [self positionForNode:parent];
-    CGRect bounds = CGRectInset(CGRectMake(MIN(start.x, end.x), MIN(start.y, end.y),
-                                          fabs(start.x - end.x), fabs(start.y - end.y)), -(fabs(start.y - end.y) / 2 + kMainLineWidth), -(fabs(start.y - end.y) / 2 + kMainLineWidth));
-    if (!CGRectIntersectsRect(bounds, dirtyRect)) {
-      continue;
-    }
-    BOOL dashed = (line.virtual && prefix) || mergePrefix;
-    // Use the same geometry for clearance planning and actual rendering.
-    GICompactCurve* curve = [_compactCurvePlanner curveForNodes:nodes span:span];
-    CGContextBeginPath(context);
-    CGContextMoveToPoint(context, start.x, start.y);
-    CGContextAddCurveToPoint(context, CONVERT_X(curve.firstControl.x), CONVERT_Y(_graph.size.height - curve.firstControl.y),
-                            CONVERT_X(curve.secondControl.x), CONVERT_Y(_graph.size.height - curve.secondControl.y), end.x, end.y);
-    // A drawing line can continue into ancestry owned by another trunk.
-    // Keep the most recent real child's color across dummy waiting rows;
-    // their commit points ahead to the ancestor we have not reached yet.
-    NSColor* color = mergePrefix ? incoming.color : firstParentColor;
-    _StrokeLinePath(line, context, NULL, line.branchMainLine && !dashed ? kMainLineWidth : kSubLineWidth, dashed, color);
-    if (parent == incoming) {
-      mergePrefix = NO;
-    }
-  }
+  [GICompactLineRenderer drawWithLine:line planner:_compactCurvePlanner context:context
+                     horizontalInset:_horizontalInset graphHeight:_graph.size.height dirtyRect:dirtyRect
+                        colorForNode:^NSColor*(GINode* node) { return node.color; }];
 }
 
 static NSMutableAttributedString* _CreateBranchTitle(GIBranch* branch, NSColor* color, GIGraphOptions options, NSDictionary** attributes) {

@@ -79,6 +79,9 @@
 		4950CB8930C9FF5C00DF1778 /* GICompactCurvePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB8830C9FF5C00DF1778 /* GICompactCurvePlanner.swift */; };
 		4950CB8A30C9FF5C00DF1778 /* GICompactCurvePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB8830C9FF5C00DF1778 /* GICompactCurvePlanner.swift */; };
 		4950CB8B30C9FF5C00DF1778 /* GICompactCurvePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB8830C9FF5C00DF1778 /* GICompactCurvePlanner.swift */; };
+		4950CB8D30CA01AF00DF1778 /* GICompactLineRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB8C30CA01AF00DF1778 /* GICompactLineRenderer.swift */; };
+		4950CB8E30CA01AF00DF1778 /* GICompactLineRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB8C30CA01AF00DF1778 /* GICompactLineRenderer.swift */; };
+		4950CB8F30CA01AF00DF1778 /* GICompactLineRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB8C30CA01AF00DF1778 /* GICompactLineRenderer.swift */; };
 		6D8E3F0B25D90E1300AAFC17 /* GIImageDiffView.m in Sources */ = {isa = PBXBuildFile; fileRef = 6D8E3F0A25D90E1300AAFC17 /* GIImageDiffView.m */; };
 		6D8E3F1025D90E3400AAFC17 /* GIImageDiffView.h in Headers */ = {isa = PBXBuildFile; fileRef = 6D8E3F0F25D90E3400AAFC17 /* GIImageDiffView.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		743BF1841B871C0200E1CA49 /* GCOrderedSet.h in Headers */ = {isa = PBXBuildFile; fileRef = 74EDB5D01B84D4C400F00E79 /* GCOrderedSet.h */; settings = {ATTRIBUTES = (Public, ); }; };
@@ -442,6 +445,7 @@
 		4950CB8030C9F8F200DF1778 /* GICompactLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactLayout.swift; sourceTree = "<group>"; };
 		4950CB8430C9FE0A00DF1778 /* GICompactCurve.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactCurve.swift; sourceTree = "<group>"; };
 		4950CB8830C9FF5C00DF1778 /* GICompactCurvePlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactCurvePlanner.swift; sourceTree = "<group>"; };
+		4950CB8C30CA01AF00DF1778 /* GICompactLineRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactLineRenderer.swift; sourceTree = "<group>"; };
 		6D8E3F0A25D90E1300AAFC17 /* GIImageDiffView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GIImageDiffView.m; sourceTree = "<group>"; };
 		6D8E3F0F25D90E3400AAFC17 /* GIImageDiffView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GIImageDiffView.h; sourceTree = "<group>"; };
 		74EDB5D01B84D4C400F00E79 /* GCOrderedSet.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GCOrderedSet.h; sourceTree = "<group>"; };
@@ -1049,6 +1053,7 @@
 				4950CB8030C9F8F200DF1778 /* GICompactLayout.swift */,
 				4950CB8430C9FE0A00DF1778 /* GICompactCurve.swift */,
 				4950CB8830C9FF5C00DF1778 /* GICompactCurvePlanner.swift */,
+				4950CB8C30CA01AF00DF1778 /* GICompactLineRenderer.swift */,
 			);
 			path = Interface;
 			sourceTree = "<group>";
@@ -1449,6 +1454,7 @@
 				E21753811B91634C00BE234A /* GCTag.m in Sources */,
 				E21753821B91635800BE234A /* GCHistory+Rewrite.m in Sources */,
 				E21753831B91635800BE234A /* GCRepository+Index.m in Sources */,
+				4950CB8F30CA01AF00DF1778 /* GICompactLineRenderer.swift in Sources */,
 				E21753841B91635800BE234A /* GCRepository+Utilities.m in Sources */,
 				4950CB7330C9DEE200DF1778 /* GICompactLaneReservations.swift in Sources */,
 				E2B9878F1B9171D20097629D /* GIBranch.m in Sources */,
@@ -1469,6 +1475,7 @@
 			files = (
 				E267E1D11B84D83100BAB377 /* GCBranch.m in Sources */,
 				E267E1D21B84D83100BAB377 /* GCCommit.m in Sources */,
+				4950CB8D30CA01AF00DF1778 /* GICompactLineRenderer.swift in Sources */,
 				4950CB6B30C9D7DB00DF1778 /* GICompactLanePreference.swift in Sources */,
 				E267E1D31B84D83100BAB377 /* GCCommitDatabase.m in Sources */,
 				4950CB8730C9FE0A00DF1778 /* GICompactCurve.swift in Sources */,
@@ -1616,6 +1623,7 @@
 				E2F5C2831A81C53A00C30739 /* GCRepository+Reflog-Tests.m in Sources */,
 				E2B1BF341A85923800A999DF /* GIFunctions.m in Sources */,
 				E259C2E11A64FE4C0079616B /* GCRepository+Status-Tests.m in Sources */,
+				4950CB8E30CA01AF00DF1778 /* GICompactLineRenderer.swift in Sources */,
 				E27E43041A74A96000D04ED1 /* GIGraph.m in Sources */,
 				4950CB5230C9482300DF1778 /* GICompactBranchRanking.swift in Sources */,
 				DC040FCC2BCB22FC00DF54D5 /* GCLiveRepository+Conflicts.m in Sources */,
