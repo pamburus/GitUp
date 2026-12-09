@@ -708,13 +708,11 @@
       [obstacles appendWithStart:CGPointMake(first.x, first.layer.y) end:CGPointMake(last.x, last.layer.y) owner:line];
     }
   }
-  CGFloat firstLocalTrunk = CGFLOAT_MAX, lastLocalTrunk = -CGFLOAT_MAX;
+  NSMutableArray<NSNumber*>* localTrunkLanes = [NSMutableArray array];
   for (GIBranch* branch in displayBranches) {
-    if (branch.localBranches.count) {
-      firstLocalTrunk = MIN(firstLocalTrunk, branch.mainLine.x);
-      lastLocalTrunk = MAX(lastLocalTrunk, branch.mainLine.x);
-    }
+    if (branch.localBranches.count) [localTrunkLanes addObject:@(branch.mainLine.x)];
   }
+  GICompactTrunkCorridor* localCorridor = [[GICompactTrunkCorridor alloc] initWithLanes:localTrunkLanes];
   for (GILine* line in _lines) {
     NSArray<GINode*>* nodes = line.nodes;
     NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:nodes.count];
@@ -732,10 +730,9 @@
     }];
     // Temporary routing must not expand the permanent trunk corridor. Its
     // existing lanes are reused; new capacity belongs outside those trunks.
-    if (lane > firstLocalTrunk && lane <= lastLocalTrunk) continue;
+    if ([localCorridor blocksInsertionAt:lane]) continue;
     insertColumn(lane);
-    if (firstLocalTrunk >= lane) ++firstLocalTrunk;
-    if (lastLocalTrunk >= lane) ++lastLocalTrunk;
+    [localCorridor insertColumnAt:lane];
     [obstacles insertColumnAt:lane];
     for (NSUInteger i = 1; i < connectionEnd; ++i) nodes[i].x = lane;
     line.x = lane;

@@ -15,6 +15,34 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift local trunk corridors retain asymmetric insertion boundaries")
+    func swiftTrunkCorridorPreservesBoundaries() {
+        let corridor = GICompactTrunkCorridor(lanes: [11, 5, 8])
+        #expect(!corridor.blocksInsertion(at: 5))
+        #expect(corridor.blocksInsertion(at: 5.5))
+        #expect(corridor.blocksInsertion(at: 11))
+        #expect(!corridor.blocksInsertion(at: 11.5))
+        corridor.insertColumn(at: 5)
+        #expect(!corridor.blocksInsertion(at: 6))
+        #expect(corridor.blocksInsertion(at: 6.5))
+        #expect(corridor.blocksInsertion(at: 12))
+        #expect(!corridor.blocksInsertion(at: 12.5))
+        corridor.insertColumn(at: 13)
+        #expect(!corridor.blocksInsertion(at: 12.5))
+    }
+
+    @Test("Swift empty and single-trunk corridors never block insertion")
+    func swiftTrunkCorridorPreservesDegenerateBounds() {
+        for lanes: [NSNumber] in [[], [5]] {
+            let corridor = GICompactTrunkCorridor(lanes: lanes)
+            for lane: CGFloat in [-2, 0, 4.5, 5, 5.5, 20] {
+                #expect(!corridor.blocksInsertion(at: lane))
+            }
+            corridor.insertColumn(at: 0)
+            #expect(!corridor.blocksInsertion(at: 6))
+        }
+    }
+
     @Test("Swift trunk placement preserves display order and owner lanes", arguments: [false, true])
     func swiftTrunkPlacementPreservesOrder(reverse: Bool) throws {
         try withGraph("a0 - a1 - a2<main>\nb0 - b1<other>", compact: false) { graph, history in
