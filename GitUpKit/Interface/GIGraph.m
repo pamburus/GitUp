@@ -574,11 +574,7 @@
 
   // Reserve label padding only for multiline tips on their own trunk.
   NSMutableSet<NSNumber*>* titlePaddingColumns = [NSMutableSet set];
-  for (GIBranch* branch in rankedBranches) {
-    NSNumber* key = @(branch.tipNode.commit.autoIncrementID);
-    if (![multilineTipCommits containsObject:key] || projectedTipAnchors[key] || ![branches containsObject:branch]) {
-      continue;
-    }
+  for (GIBranch* branch in [tipClassification paddedTrunksIn:rankedBranches trunkBranches:[NSSet setWithArray:branches]]) {
     [reservations reserveWithLane:branch.mainLine.x - 1 row:branch.tipNode.layer.index];
     [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
   }

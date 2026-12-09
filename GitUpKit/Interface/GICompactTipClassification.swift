@@ -7,6 +7,16 @@ public final class GICompactTipClassification: NSObject {
     @objc public let projectedTipAnchors: [NSNumber: GCHistoryCommit]
     @objc public let multilineTipCommits: Set<NSNumber>
 
+    /// Only multiline tips on their own trunk reserve a column here.
+    /// Projected marker padding is reserved when its side path is placed.
+    @objc public func paddedTrunks(in rankedBranches: [GIBranch], trunkBranches: Set<GIBranch>) -> [GIBranch] {
+        rankedBranches.filter { branch in
+            guard let tip = branch.tipNode?.commit else { return false }
+            let key = NSNumber(value: tip.autoIncrementID)
+            return multilineTipCommits.contains(key) && projectedTipAnchors[key] == nil && trunkBranches.contains(branch)
+        }
+    }
+
     @objc public init(rankedBranches: [GIBranch], owningBranches: [NSNumber: GIBranch]) {
         var projectedCount: UInt = 0
         var anchors: [NSNumber: GCHistoryCommit] = [:]
