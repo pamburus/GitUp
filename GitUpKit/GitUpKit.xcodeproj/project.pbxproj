@@ -49,6 +49,9 @@
 		4950CB6130C9530D00DF1778 /* GICompactSideGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB6030C9530D00DF1778 /* GICompactSideGroups.swift */; };
 		4950CB6230C9530D00DF1778 /* GICompactSideGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB6030C9530D00DF1778 /* GICompactSideGroups.swift */; };
 		4950CB6330C9530D00DF1778 /* GICompactSideGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB6030C9530D00DF1778 /* GICompactSideGroups.swift */; };
+		4950CB6530C9D58900DF1778 /* GICompactPathAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB6430C9D58900DF1778 /* GICompactPathAnalysis.swift */; };
+		4950CB6630C9D58900DF1778 /* GICompactPathAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB6430C9D58900DF1778 /* GICompactPathAnalysis.swift */; };
+		4950CB6730C9D58900DF1778 /* GICompactPathAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4950CB6430C9D58900DF1778 /* GICompactPathAnalysis.swift */; };
 		6D8E3F0B25D90E1300AAFC17 /* GIImageDiffView.m in Sources */ = {isa = PBXBuildFile; fileRef = 6D8E3F0A25D90E1300AAFC17 /* GIImageDiffView.m */; };
 		6D8E3F1025D90E3400AAFC17 /* GIImageDiffView.h in Headers */ = {isa = PBXBuildFile; fileRef = 6D8E3F0F25D90E3400AAFC17 /* GIImageDiffView.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		743BF1841B871C0200E1CA49 /* GCOrderedSet.h in Headers */ = {isa = PBXBuildFile; fileRef = 74EDB5D01B84D4C400F00E79 /* GCOrderedSet.h */; settings = {ATTRIBUTES = (Public, ); }; };
@@ -402,6 +405,7 @@
 		4950CB5830C94D3C00DF1778 /* GICompactBranchOwnership.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactBranchOwnership.swift; sourceTree = "<group>"; };
 		4950CB5C30C94F4200DF1778 /* GICompactTipClassification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactTipClassification.swift; sourceTree = "<group>"; };
 		4950CB6030C9530D00DF1778 /* GICompactSideGroups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactSideGroups.swift; sourceTree = "<group>"; };
+		4950CB6430C9D58900DF1778 /* GICompactPathAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GICompactPathAnalysis.swift; sourceTree = "<group>"; };
 		6D8E3F0A25D90E1300AAFC17 /* GIImageDiffView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GIImageDiffView.m; sourceTree = "<group>"; };
 		6D8E3F0F25D90E3400AAFC17 /* GIImageDiffView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GIImageDiffView.h; sourceTree = "<group>"; };
 		74EDB5D01B84D4C400F00E79 /* GCOrderedSet.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GCOrderedSet.h; sourceTree = "<group>"; };
@@ -999,6 +1003,7 @@
 				4950CB5830C94D3C00DF1778 /* GICompactBranchOwnership.swift */,
 				4950CB5C30C94F4200DF1778 /* GICompactTipClassification.swift */,
 				4950CB6030C9530D00DF1778 /* GICompactSideGroups.swift */,
+				4950CB6430C9D58900DF1778 /* GICompactPathAnalysis.swift */,
 			);
 			path = Interface;
 			sourceTree = "<group>";
@@ -1387,6 +1392,7 @@
 				E217537E1B91634C00BE234A /* GCSQLiteRepository.m in Sources */,
 				E217537F1B91634C00BE234A /* GCStash.m in Sources */,
 				E21753801B91634C00BE234A /* GCSubmodule.m in Sources */,
+				4950CB6630C9D58900DF1778 /* GICompactPathAnalysis.swift in Sources */,
 				E21753811B91634C00BE234A /* GCTag.m in Sources */,
 				E21753821B91635800BE234A /* GCHistory+Rewrite.m in Sources */,
 				E21753831B91635800BE234A /* GCRepository+Index.m in Sources */,
@@ -1465,6 +1471,7 @@
 				E267E22D1B84DBF800BAB377 /* GIViewController.m in Sources */,
 				E267E22E1B84DBF800BAB377 /* GIViewController+Utilities.m in Sources */,
 				E267E22F1B84DBF800BAB377 /* GIWindowController.m in Sources */,
+				4950CB6530C9D58900DF1778 /* GICompactPathAnalysis.swift in Sources */,
 				E267E2311B84DC2600BAB377 /* GICommitListViewController.m in Sources */,
 				1D841F792B955C3800E4FCCC /* GIRemappingExplanationPopover.m in Sources */,
 				E267E2321B84DC2600BAB377 /* GIDiffContentsViewController.m in Sources */,
@@ -1512,6 +1519,7 @@
 				E2790D4A1ACF12E200965A98 /* GCRepository+Index.m in Sources */,
 				DC040FC52BC9FECC00DF54D5 /* GCLiveRepository-Tests.m in Sources */,
 				E27E43021A74A94700D04ED1 /* GIGraph-Tests.m in Sources */,
+				4950CB6730C9D58900DF1778 /* GICompactPathAnalysis.swift in Sources */,
 				E2C338F519F85C8600063D95 /* GCCommitSigning.m in Sources */,
 				E259C2C71A64C9980079616B /* GCRepository-Tests.m in Sources */,
 				E24509031A9A50F3003E602D /* GCRepository+Config-Tests.m in Sources */,

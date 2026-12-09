@@ -658,64 +658,8 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   }
 
   GICompactSideGroups* grouping = [[GICompactSideGroups alloc] initWithRanking:ranking selection:selection ownership:ownership tips:tipClassification];
-  NSArray<NSArray<GIBranch*>*>* sideGroups = grouping.sideGroups;
   NSSet<GIBranch*>* relatedSatellites = grouping.relatedSatellites;
-  NSMutableArray<GILine*>* lines = [NSMutableArray array];
-  for (GIBranch* branch in branches) {
-    if (!projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
-      [lines addObject:branch.mainLine];
-    }
-  }
-  NSMutableArray<GILine*>* integrations = [NSMutableArray array];
-  NSMutableArray<GILine*>* features = [NSMutableArray array];
-  NSMutableArray<GILine*>* continuations = [NSMutableArray array];
-  for (GILine* line in _lines) {
-    if (!line.branchMainLine) {
-      GINode* child = line.nodes.firstObject;
-      NSNumber* source = owners[@(child.commit.autoIncrementID)];
-      if (!source) {
-        [continuations addObject:line];
-        continue;
-      }
-      GINode* attachment = line.nodes.lastObject;
-      NSNumber* ancestorOwner = owners[@(attachment.commit.autoIncrementID)];
-      BOOL integration = ancestorOwner && ![ancestorOwner isEqualToNumber:source];
-      for (GINode* node in line.nodes) {
-        if ((node.primaryLine == line) && !node.dummy) {
-          for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
-            GCHistoryCommit* parent = node.commit.parents[i];
-            NSNumber* owner = owners[@(parent.autoIncrementID)];
-            if (owner && ![owner isEqualToNumber:source]) {
-              integration = YES;
-            }
-          }
-        }
-      }
-      [(integration ? integrations : features) addObject:line];
-    }
-  }
-  // Reserve nearby lanes for closed spin-offs before routing longer merges.
-  [lines addObjectsFromArray:features];
-  [lines addObjectsFromArray:integrations];
-  // Place the waiting prefixes of these integrations before optional virtual
-  // markers, so the markers can remain outside the actual merge connections.
-  NSMutableArray<GILine*>* laterContinuations = [NSMutableArray array];
-  for (GILine* line in continuations) {
-    GINode* child = line.nodes.firstObject;
-    if ([integrations containsObject:child.primaryLine]) {
-      [lines addObject:line];
-    } else {
-      [laterContinuations addObject:line];
-    }
-  }
-  for (NSArray<GIBranch*>* group in sideGroups) {
-    for (GIBranch* branch in group) {
-      if (![lines containsObject:branch.mainLine]) {
-        [lines addObject:branch.mainLine];
-      }
-    }
-  }
-  [lines addObjectsFromArray:laterContinuations];
+  NSArray<GILine*>* lines = [grouping orderedLines:_lines owners:owners];
   NSMutableSet<GILine*>* positionedLines = [NSMutableSet set];
   for (GILine* line in lines) {
     GINode* tipNode = line.nodes.firstObject;
@@ -777,20 +721,9 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     if (!path.count) {
       continue;
     }
-    BOOL needsSideRoom = NO;
-    NSRange sideRoomRange = NSMakeRange(0, 0);
-    if (satelliteAnchor) {
-      for (GINode* node in path) {
-        if (!node.dummy && (node != tipNode) && satelliteAnchors[@(node.commit.autoIncrementID)] &&
-            (node.commit.children.count > 1)) {
-          needsSideRoom = YES;
-          // Sibling tips only need space above this shared fork, not beside
-          // the entire older first-parent history below it.
-          sideRoomRange = NSMakeRange(tipNode.layer.index, node.layer.index - tipNode.layer.index);
-          break;
-        }
-      }
-    }
+    NSValue* siblingRoom = satelliteAnchor ? [GICompactPathAnalysis siblingRoomIn:path tipNode:tipNode satelliteAnchors:satelliteAnchors] : nil;
+    BOOL needsSideRoom = siblingRoom != nil;
+    NSRange sideRoomRange = siblingRoom ? siblingRoom.rangeValue : NSMakeRange(0, 0);
     CGFloat preferred = line.x;
     CGFloat lower = 0;
     CGFloat upper = CGFLOAT_MAX;
@@ -817,21 +750,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       }
       // A remote merge connecting two trunks belongs in their short merge
       // corridor, not among ordinary open topics on the outside.
-      NSNumber* incoming = nil;
-      for (GINode* node in path) {
-        if (!node.dummy) {
-          for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
-            NSNumber* parentLane = owners[@([node.commit.parents[i] autoIncrementID])];
-            if (parentLane && !_CompactCoordinatesEqual(parentLane.doubleValue, trunkLane)) {
-              incoming = parentLane;
-              break;
-            }
-          }
-        }
-        if (incoming) {
-          break;
-        }
-      }
+      NSNumber* incoming = [GICompactPathAnalysis incomingLaneIn:path owners:owners sourceLane:trunkLane];
       if (incoming) {
         spinOff = NO;
         sourceLane = trunkLane;
@@ -845,23 +764,8 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       CGFloat source = sourceOwner ? sourceOwner.doubleValue : child.x;
       sourceLane = source;
       preferred = source + 1;
-      NSNumber* incoming = nil;
       // Preparation commits stay with the integration path that contains them.
-      for (GINode* node in path) {
-        if (!node.dummy && node.commit.parents.count > 1) {
-          for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
-            GCHistoryCommit* parent = node.commit.parents[i];
-            NSNumber* owner = owners[@(parent.autoIncrementID)];
-            if (owner && !_CompactCoordinatesEqual(owner.doubleValue, source)) {
-              incoming = owner;
-              break;
-            }
-          }
-        }
-        if (incoming) {
-          break;
-        }
-      }
+      NSNumber* incoming = [GICompactPathAnalysis incomingLaneIn:path owners:owners sourceLane:source];
       if (!incoming && sourceOwner) {
         // A side path may reach another trunk through ordinary first-parent
         // commits, without containing an intermediate merge of its own.
