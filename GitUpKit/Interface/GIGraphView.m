@@ -95,6 +95,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
   NSDateFormatter* _dateFormatter;
   CGFloat _horizontalInset;
   NSDictionary<NSValue*, NSArray<NSValue*>*>* _compactSpans;
+  GICompactCurvePlanner* _compactCurvePlanner;
 }
 
 #pragma mark Initialization
@@ -131,6 +132,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
   [_graph release];
   [_dateFormatter release];
   [_compactSpans release];
+  [_compactCurvePlanner release];
 
   [super dealloc];
 }
@@ -204,7 +206,9 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 
 - (void)_updateView {
   [_compactSpans release];
+  [_compactCurvePlanner release];
   _compactSpans = nil;
+  _compactCurvePlanner = nil;
   CGFloat titleSpacing = kTitleSpacing + kSpacingY;
   CGFloat titleWidth = 0;
   _horizontalInset = kSpacingX;
@@ -1061,320 +1065,11 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
   }
 }
 
-// At a branch endpoint the connector continues vertically through the dot,
-// even when its drawing line also contains older commits on the branch.
-static char _compactEndpointKey;
-static char _compactConnectionSidesKey;
-
-static CGPoint _CompactGridPoint(GINode* node) {
-  return CGPointMake(node.x, node.layer.y);
-}
-
-static GICompactCurve* _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
-  NSUInteger last = NSMaxRange(span);
-  CGPoint start = _CompactGridPoint(nodes[span.location]);
-  CGPoint end = _CompactGridPoint(nodes[last]);
-  CGFloat drop = end.y - start.y;
-  BOOL startSplits = [objc_getAssociatedObject(nodes[span.location], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
-  BOOL endSplits = [objc_getAssociatedObject(nodes[last], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
-  BOOL entryDiagonal = (!nodes[span.location].dummy &&
-                        ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue]);
-  BOOL exitDiagonal = (!nodes[last].dummy &&
-                       ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue]);
-  // At a 45-degree lane change, diagonal handles are collinear with the
-  // endpoints and collapse the curve to a straight stroke. Match adjacent
-  // vertical segments so their joins remain smooth through the commit dots.
-  if (fabs(fabs(end.x - start.x) - drop) < kEpsilon) {
-    if (!startSplits && span.location && fabs(nodes[span.location - 1].x - start.x) < kEpsilon) entryDiagonal = NO;
-    if (!endSplits && last + 1 < nodes.count && fabs(nodes[last + 1].x - end.x) < kEpsilon) exitDiagonal = NO;
-  }
-  return [[[GICompactCurve alloc] initWithStart:start end:end
-                                 entryDiagonal:entryDiagonal exitDiagonal:exitDiagonal] autorelease];
-}
-
-static CGFloat _CompactCurveX(GICompactCurve* curve, CGFloat row) {
-  return [curve xAtRow:row];
-}
-
-static BOOL _CompactCurvesIntersect(GICompactCurve* curve, GICompactCurve* other) {
-  return [curve intersects:other];
-}
-
-// A wider bend may relocate a crossing already present in its original edge.
-// Do not force that unavoidable crossing back into a single crowded row.
-static BOOL _CompactExistingCrossing(NSArray<GINode*>* nodes, NSUInteger edge, NSArray<GINode*>* otherNodes) {
-  GICompactCurve* original = _CompactCurve(nodes, NSMakeRange(edge - 1, 1));
-  NSUInteger lower = 0, upper = otherNodes.count - 1;
-  while (lower < upper) {
-    NSUInteger middle = (lower + upper) / 2;
-    if (otherNodes[middle].layer.y < original.start.y) lower = middle + 1; else upper = middle;
-  }
-  NSUInteger first = lower ? lower - 1 : 0;
-  for (NSUInteger i = first; i + 1 < otherNodes.count && otherNodes[i].layer.y < original.end.y; ++i) {
-    if (nodes[edge - 1] == otherNodes[i] || nodes[edge - 1] == otherNodes[i + 1] ||
-        nodes[edge] == otherNodes[i] || nodes[edge] == otherNodes[i + 1]) continue;
-    GICompactCurve* other = _CompactCurve(otherNodes, NSMakeRange(i, 1));
-    if (_CompactCurvesIntersect(original, other)) return YES;
-  }
-  return NO;
-}
-
-static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NSValue*>* arrivals) {
-  NSArray<GINode*>* nodes = line.nodes;
-  NSMutableDictionary<NSNumber*, NSNumber*>* ends = [NSMutableDictionary dictionary];
-  for (NSValue* value in arrivals.allValues) {
-    NSRange span = value.rangeValue;
-    ends[@(span.location)] = @(NSMaxRange(span));
-  }
-  NSMutableArray<NSValue*>* spans = [NSMutableArray array];
-  for (NSUInteger first = 0; first + 1 < nodes.count;) {
-    NSUInteger last = ends[@(first)] ? ends[@(first)].unsignedIntegerValue : first + 1;
-    while (nodes[last].dummy && last + 1 < nodes.count && !ends[@(last)]) {
-      CGPoint a = _CompactGridPoint(nodes[first]), b = _CompactGridPoint(nodes[last]), c = _CompactGridPoint(nodes[last + 1]);
-      if (fabs((b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x)) > kEpsilon || (b.x-a.x)*(c.x-b.x) < 0) break;
-      ++last;
-    }
-    [spans addObject:[NSValue valueWithRange:NSMakeRange(first, last - first)]];
-    first = last;
-  }
-  return spans;
-}
-
 - (void)_updateCompactSpans {
-  for (GINode* node in _graph.nodes) {
-    objc_setAssociatedObject(node, &_compactEndpointKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(node, &_compactConnectionSidesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
-  for (GILine* line in _graph.lines) {
-    GINode* first = nil;
-    GINode* last = nil;
-    for (GINode* node in line.nodes) {
-      if (!node.dummy && node.primaryLine == line) {
-        if (!first) first = node;
-        last = node;
-      }
-    }
-    if (first) objc_setAssociatedObject(first, &_compactEndpointKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    // The oldest commit on a side branch is its other endpoint. Its next
-    // connection joins history owned by another line, possibly after waiting.
-    if (last && last != line.nodes.lastObject) {
-      objc_setAssociatedObject(last, &_compactEndpointKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-  }
-  // Interior commits with connections on both sides fan out diagonally.
-  // Branch endpoints retain their vertical, half-gap handles.
-  for (GILine* line in _graph.lines) {
-    for (NSUInteger i = 1; i < line.nodes.count; ++i) {
-      GINode* child = line.nodes[i - 1];
-      GINode* parent = line.nodes[i];
-      CGFloat delta = parent.x - child.x;
-      if (fabs(delta) < kEpsilon) continue;
-      NSUInteger childSide = delta < 0 ? 1 : 2;
-      NSUInteger parentSide = delta < 0 ? 2 : 1;
-      NSUInteger childSides = [objc_getAssociatedObject(child, &_compactConnectionSidesKey) unsignedIntegerValue];
-      NSUInteger parentSides = [objc_getAssociatedObject(parent, &_compactConnectionSidesKey) unsignedIntegerValue];
-      objc_setAssociatedObject(child, &_compactConnectionSidesKey, @(childSides | childSide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      objc_setAssociatedObject(parent, &_compactConnectionSidesKey, @(parentSides | parentSide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-  }
-  NSMutableDictionary<NSValue*, NSMutableDictionary<NSNumber*, NSValue*>*>* plans = [NSMutableDictionary dictionary];
-  for (GILine* line in _graph.lines) {
-    NSValue* key = [NSValue valueWithNonretainedObject:line];
-    NSMutableDictionary<NSNumber*, NSValue*>* arrivals = [NSMutableDictionary dictionary];
-    NSArray<GINode*>* nodes = line.nodes;
-    for (NSUInteger end = 1; end < nodes.count; ++end) {
-      GINode* waiting = nodes[end - 1];
-      CGFloat width = fabs(nodes[end].x - waiting.x);
-      if (!waiting.dummy || width <= 1) continue;
-      NSUInteger first = end - 1;
-      while (first && nodes[first - 1].dummy && fabs(nodes[first - 1].x - waiting.x) < kEpsilon &&
-             nodes[end].layer.y - nodes[first - 1].layer.y <= ceil(width)) --first;
-      if (first + 1 < end) arrivals[@(end)] = [NSValue valueWithRange:NSMakeRange(first, end - first)];
-    }
-    for (NSUInteger first = 0; first + 1 < nodes.count; ++first) {
-      GINode* waiting = nodes[first + 1];
-      CGFloat width = fabs(waiting.x - nodes[first].x);
-      if (nodes[first].dummy || !waiting.dummy || width <= 1) continue;
-      NSUInteger runEnd = first + 1;
-      while (runEnd + 1 < nodes.count && nodes[runEnd].dummy && fabs(nodes[runEnd].x - waiting.x) < kEpsilon) ++runEnd;
-      NSUInteger last = first + 1;
-      while (last + 1 <= runEnd && fabs(nodes[last + 1].x - waiting.x) < kEpsilon &&
-             nodes[last + 1].layer.y - nodes[first].layer.y <= ceil(width)) ++last;
-      NSValue* arrival = arrivals[@(runEnd)];
-      if (arrival && arrival.rangeValue.location < last) {
-        // If both bends compete for a short waiting track, share its height
-        // in proportion to their horizontal spans, without overlapping them.
-        CGFloat otherWidth = fabs(nodes[runEnd].x - waiting.x);
-        CGFloat splitOffset = floor((runEnd - first) * width / (width + otherWidth));
-        NSUInteger split = first + (NSUInteger)splitOffset;
-        split = MAX(first + 1, MIN(runEnd - 1, split));
-        last = MIN(last, split);
-        NSUInteger arrivalStart = MAX(arrival.rangeValue.location, split);
-        if (arrivalStart + 1 < runEnd) arrivals[@(runEnd)] = [NSValue valueWithRange:NSMakeRange(arrivalStart, runEnd - arrivalStart)];
-        else [arrivals removeObjectForKey:@(runEnd)];
-      }
-      if (first + 1 < last) arrivals[@(first + 1)] = [NSValue valueWithRange:NSMakeRange(first, last - first)];
-    }
-    // Short merge connectors need no intermediate waiting track when one
-    // cubic fits between their endpoints without reversing its x direction.
-    NSUInteger mergeEnd = 1;
-    while (mergeEnd < nodes.count && nodes[mergeEnd].dummy) ++mergeEnd;
-    if (mergeEnd > 1 && mergeEnd < nodes.count && !nodes[0].dummy &&
-        nodes[0].commit.parents.count > 1 &&
-        [nodes[0].commit.parents containsObject:nodes[mergeEnd].commit] &&
-        ![nodes[0].commit.parents.firstObject isEqualToCommit:nodes[mergeEnd].commit]) {
-      GICompactCurve* curve = _CompactCurve(nodes, NSMakeRange(0, mergeEnd));
-      CGFloat width = fabs(curve.end.x - curve.start.x), height = curve.end.y - curve.start.y;
-      CGFloat direction = curve.end.x >= curve.start.x ? 1 : -1;
-      BOOL monotone = direction * (curve.firstControl.x - curve.start.x) >= 0 &&
-                      direction * (curve.secondControl.x - curve.firstControl.x) >= 0 &&
-                      direction * (curve.end.x - curve.secondControl.x) >= 0;
-      // A shortcut must preserve the routed bend points. A detour that goes
-      // past its destination and turns back needs separate local cubics;
-      // shortening a whole-connector curve would give those bends wrong spans.
-      for (NSUInteger i = 1; i <= mergeEnd && monotone; ++i) {
-        if (direction * (nodes[i].x - nodes[i - 1].x) < -kEpsilon) monotone = NO;
-      }
-      if (width > kEpsilon && height <= 2 * sqrt(2) * width && monotone) {
-        // This replaces only the merge prefix. Older real commits on the
-        // same drawing line may have their own later departure/arrival bends.
-        for (NSNumber* plannedEnd in arrivals.allKeys) {
-          if (arrivals[plannedEnd].rangeValue.location < mergeEnd) {
-            [arrivals removeObjectForKey:plannedEnd];
-          }
-        }
-        arrivals[@(mergeEnd)] = [NSValue valueWithRange:NSMakeRange(0, mergeEnd)];
-      }
-    }
-    plans[key] = arrivals;
-  }
-  // Plan neighbours together. Their proposed curves, rather than their old
-  // vertical dummy tracks, determine whether a waiting row is actually free.
-  NSMutableDictionary<NSNumber*, NSMutableDictionary<NSNumber*, NSMutableArray<NSArray*>*>*>* rows = [NSMutableDictionary dictionary];
-  NSMutableDictionary<NSValue*, NSArray<NSArray*>*>* recordsByLine = [NSMutableDictionary dictionary];
-  // Keep the spatial index across retries. Only a line whose proposed bend
-  // changed needs new records; rebuilding the whole graph per row is quadratic.
-  void (^indexLine)(GILine*) = ^(GILine* line) {
-    NSValue* key = [NSValue valueWithNonretainedObject:line];
-    for (NSArray* record in recordsByLine[key]) {
-      GICompactCurve* curve = record[2];
-      for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) {
-        CGFloat a = _CompactCurveX(curve, row), b = _CompactCurveX(curve, row + 1);
-        for (NSInteger column = floor(MIN(a, b) - 0.1); column <= floor(MAX(a, b) + 0.1); ++column) {
-          [rows[@(row)][@(column)] removeObjectIdenticalTo:record];
-        }
-      }
-    }
-    NSMutableArray<NSArray*>* records = [NSMutableArray array];
-    for (NSValue* value in _CompactSpans(line, plans[key])) {
-      GICompactCurve* curve = _CompactCurve(line.nodes, value.rangeValue);
-      NSArray* record = @[ line, value, curve ];
-      [records addObject:record];
-      for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) {
-        if (!rows[@(row)]) rows[@(row)] = [NSMutableDictionary dictionary];
-        CGFloat a = _CompactCurveX(curve, row), b = _CompactCurveX(curve, row + 1);
-        for (NSInteger column = floor(MIN(a, b) - 0.1); column <= floor(MAX(a, b) + 0.1); ++column) {
-          if (!rows[@(row)][@(column)]) rows[@(row)][@(column)] = [NSMutableArray array];
-          [rows[@(row)][@(column)] addObject:record];
-        }
-      }
-    }
-    recordsByLine[key] = records;
-  };
-  for (GILine* line in _graph.lines) {
-    @autoreleasepool { indexLine(line); }
-  }
-  NSMutableDictionary<NSValue*, NSMutableArray<GILine*>*>* branchLines = [NSMutableDictionary dictionary];
-  for (GILine* line in _graph.lines) {
-    NSValue* key = [NSValue valueWithNonretainedObject:line.branch ?: (id)line];
-    if (!branchLines[key]) branchLines[key] = [NSMutableArray array];
-    [branchLines[key] addObject:line];
-  }
-  NSMutableDictionary<NSString*, NSNumber*>* existingCrossings = [NSMutableDictionary dictionary];
-  BOOL changed;
-  do {
-    changed = NO;
-    @autoreleasepool {
-      for (GILine* line in _graph.lines) {
-        BOOL lineChanged = NO;
-        NSMutableDictionary<NSNumber*, NSValue*>* arrivals = plans[[NSValue valueWithNonretainedObject:line]];
-        for (NSNumber* endValue in [arrivals.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-          while (arrivals[endValue]) {
-            NSRange proposed = arrivals[endValue].rangeValue;
-            NSUInteger first = proposed.location, end = NSMaxRange(proposed);
-            BOOL departure = endValue.unsignedIntegerValue == first + 1;
-            GICompactCurve* curve = _CompactCurve(line.nodes, NSMakeRange(first, end - first));
-            // Records describe segments by identity. NSArray hashes collide for
-            // equal-length records, making a value-based set quadratic here.
-            NSHashTable<NSArray*>* neighbours = [NSHashTable hashTableWithOptions:(NSPointerFunctionsOptions)(NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality)];
-            // Query only cells swept by this curve, rather than every segment
-            // sharing its vertical span (thousands in a repository with many refs).
-            for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) {
-              CGFloat a = _CompactCurveX(curve, row), b = _CompactCurveX(curve, row + 1);
-              for (NSInteger column = floor(MIN(a, b) - 0.1); column <= floor(MAX(a, b) + 0.1); ++column) {
-                for (NSArray* record in rows[@(row)][@(column)]) [neighbours addObject:record];
-              }
-            }
-            BOOL blocked = NO;
-            // Existing branch crossings may move, but real commit dots must
-            // remain unambiguous even when their branch is already crossed.
-            for (NSUInteger row = ((GINode*)line.nodes[first]).layer.index + 1; row < ((GINode*)line.nodes[end]).layer.index; ++row) {
-              CGFloat x = _CompactCurveX(curve, ((GILayer*)_graph.layers[row]).y);
-              for (GINode* node in ((GILayer*)_graph.layers[row]).nodes) {
-                if (!node.dummy && fabs(node.x - x) < 0.25) { blocked = YES; break; }
-              }
-              if (blocked) break;
-            }
-            for (NSArray* record in neighbours) {
-              if (blocked) break;
-              GILine* otherLine = record[0];
-              if (otherLine == line) continue;
-              NSRange otherSpan = [record[1] rangeValue];
-              // Connections can converge at a shared commit without a collision.
-              if (line.nodes[first] == otherLine.nodes[otherSpan.location] || line.nodes[first] == otherLine.nodes[NSMaxRange(otherSpan)] ||
-                  line.nodes[end] == otherLine.nodes[otherSpan.location] || line.nodes[end] == otherLine.nodes[NSMaxRange(otherSpan)]) continue;
-              GICompactCurve* other = record[2];
-              if (_CompactCurvesIntersect(curve, other)) {
-                id crossedBranch = otherLine.branch ?: (id)otherLine;
-                NSString* crossingKey = [NSString stringWithFormat:@"%p-%lu-%p", line, (unsigned long)endValue.unsignedIntegerValue, crossedBranch];
-                NSNumber* existing = existingCrossings[crossingKey];
-                if (!existing) {
-                  BOOL crossesBranch = NO;
-                  for (GILine* originalLine in branchLines[[NSValue valueWithNonretainedObject:crossedBranch]]) {
-                    if (originalLine != line && _CompactExistingCrossing(line.nodes, endValue.unsignedIntegerValue, originalLine.nodes)) {
-                      crossesBranch = YES;
-                      break;
-                    }
-                  }
-                  existing = @(crossesBranch);
-                  existingCrossings[crossingKey] = existing;
-                }
-                blocked = !existing.boolValue;
-              }
-              if (blocked) break;
-            }
-            if (blocked) {
-              if (first + 2 < end) {
-                NSRange shorter = departure ? NSMakeRange(first, end - first - 1) : NSMakeRange(first + 1, end - first - 1);
-                arrivals[endValue] = [NSValue valueWithRange:shorter];
-              } else {
-                [arrivals removeObjectForKey:endValue];
-              }
-              changed = YES;
-              lineChanged = YES;
-            } else {
-              break;
-            }
-          }
-        }
-        if (lineChanged) indexLine(line);
-      }
-    }
-  } while (changed);
+  _compactCurvePlanner = [[GICompactCurvePlanner alloc] initWithGraph:_graph];
   NSMutableDictionary<NSValue*, NSArray<NSValue*>*>* spans = [NSMutableDictionary dictionary];
   for (GILine* line in _graph.lines) {
-    NSValue* key = [NSValue valueWithNonretainedObject:line];
-    spans[key] = _CompactSpans(line, plans[key]);
+    spans[[NSValue valueWithNonretainedObject:line]] = [_compactCurvePlanner spansFor:line];
   }
   _compactSpans = [spans copy];
 }
@@ -1422,7 +1117,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
     }
     BOOL dashed = (line.virtual && prefix) || mergePrefix;
     // Use the same geometry for clearance planning and actual rendering.
-    GICompactCurve* curve = _CompactCurve(nodes, span);
+    GICompactCurve* curve = [_compactCurvePlanner curveForNodes:nodes span:span];
     CGContextBeginPath(context);
     CGContextMoveToPoint(context, start.x, start.y);
     CGContextAddCurveToPoint(context, CONVERT_X(curve.firstControl.x), CONVERT_Y(_graph.size.height - curve.firstControl.y),
