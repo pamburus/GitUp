@@ -22,6 +22,51 @@ struct GraphLayoutTests {
         return try #require(node.value(forKey: "x") as? Double)
     }
 
+    @Test("Many long waiting branches do not stall curve planning")
+    func manyWaitingBranchesRemainResponsive() throws {
+        let trunk = "r0 - a1(r0)" + (2...60).map { " - a\($0)" }.joined() + "<main>"
+        let topics = (0..<60).map { "t\($0)(r0)<topic-\($0)>" }.joined(separator: "\n")
+        try withGraph(trunk + "\n" + topics) { graph, _ in
+            let view = GIGraphView(frame: .zero)
+            let start = ProcessInfo.processInfo.systemUptime
+            view.graph = graph
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            #expect(elapsed < 5, "Curve planning took \(elapsed) seconds for 60 waiting branches")
+            let spans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let segments = spans.values.reduce(0) { $0 + $1.count }
+            #expect(segments < 500)
+        }
+    }
+
+    @Test("A dashed connector uses height at both bends despite existing crossings")
+    func dashedConnectorUsesBothWaitingBends() throws {
+        let right = "r0 - a1(r0)" + (2...14).map { " - a\($0)" }.joined() + "<right>"
+        let left = "d0(r0)" + (1...16).map { " - d\($0)" }.joined()
+        try withGraph(right + "\n" + left + "\nm1(d16,a1)<left>\nf0(r0)<crossing>") { graph, history in
+            let merge = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let crossing = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let connector = try #require((graph.lines as? [GILine])?.first {
+                ($0.nodes.first as? GINode) === merge && ($0.nodes as? [GINode])?.contains(where: { $0 === parent }) == true
+            })
+            for case let node as GINode in graph.nodes {
+                let lane = node.primaryLine === parent.primaryLine ? 2.0 : (node.primaryLine === crossing.primaryLine ? 4.0 : 0.0)
+                node.setValue(lane, forKey: "x")
+            }
+            for case let node as GINode in connector.nodes where node.isDummy { node.setValue(6.0, forKey: "x") }
+            let view = GIGraphView(frame: .zero)
+            view.graph = graph
+            let allSpans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let spans = try #require(allSpans[NSValue(nonretainedObject: connector)])
+            let departure = try #require(spans.first?.rangeValue)
+            let connectorNodes = try #require(connector.nodes as? [GINode])
+            let parentIndex = try #require(connectorNodes.firstIndex { $0 === parent })
+            let arrival = try #require(spans.first { NSMaxRange($0.rangeValue) == parentIndex }?.rangeValue)
+            #expect(departure.location == 0 && departure.length == 6)
+            #expect(arrival.length == 4)
+        }
+    }
+
     @Test("Longest first-parent history is leftmost")
     func longestHistoryIsLeftmost() throws {
         try withGraph("r0 - s1(r0) - s2 - s3 - s4<stable>\nd0(r0) - d1<develop>") { graph, history in
@@ -664,16 +709,55 @@ struct GraphLayoutTests {
         }
     }
 
-    private func wideArrivalQuarterPoint(from start: NSPoint, to end: NSPoint) -> NSPoint {
+    private func wideArrivalQuarterPoint(from start: NSPoint, to end: NSPoint, diagonalStart: Bool = false, diagonalEnd: Bool = true) -> NSPoint {
         let drop = start.y - end.y
         let direction: CGFloat = end.x > start.x ? 1 : -1
-        return NSPoint(x: start.x + (end.x - start.x) * 0.15625 - direction * drop * 0.0703125 / sqrt(2),
-                       y: start.y - drop * (0.296875 + 0.0703125 * (1 - 1 / sqrt(2))))
+        let entry: CGFloat = diagonalStart ? 1 / sqrt(2) : 0
+        let entryY: CGFloat = diagonalStart ? 1 / sqrt(2) : 1
+        let exit: CGFloat = diagonalEnd ? 1 / sqrt(2) : 0
+        let exitY: CGFloat = diagonalEnd ? 1 / sqrt(2) : 1
+        return NSPoint(x: start.x + (end.x - start.x) * 0.15625 + direction * drop * (0.2109375 * entry - 0.0703125 * exit),
+                       y: start.y - drop * (0.15625 + 0.2109375 * entryY - 0.0703125 * exitY))
+    }
+
+    @Test("Branch endpoints keep vertical tangents with one or many commits", arguments: [1, 3, -3])
+    func endpointUsesVerticalTangent(count: Int) throws {
+        let length = abs(count)
+        let side = (0..<length).map { $0 == 0 ? "s0(a1)" : " - s\($0)" }.joined()
+        try withGraph("r0 - a1(r0) - a2 - a3<main>\n\(side)\nm1(a3,s\(length - 1))<topic>") { graph, history in
+            let single = try #require(graph.node(for: history.mockCommit(withName: count < 0 ? "s0" : "s\(length - 1)")))
+            for case let node as GINode in graph.nodes { node.setValue(1.0, forKey: "x") }
+            single.setValue(5.0, forKey: "x")
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            // The endpoint is vertical even if its track owns multiple older commits.
+            let nodes = try #require(single.primaryLine.nodes as? [GINode])
+            let index = try #require(nodes.firstIndex { $0 === single })
+            let waiting = nodes[index + 1]
+            let point = wideArrivalQuarterPoint(from: view.position(for: single), to: view.position(for: waiting), diagonalEnd: !waiting.isDummy)
+            let sx = Double(bitmap.pixelsWide) / view.bounds.width
+            let sy = Double(bitmap.pixelsHigh) / view.bounds.height
+            let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
+            let expected = try #require((single.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            #expect(abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent) < 0.15)
+        }
+    }
+
+    @Test("Wide direct connectors do not insert blank rows")
+    func directConnectorPreservesRows() throws {
+        try withGraph("r0 - a1(r0) - a2 - a3<main>\nf0(r0) - f1\nm1(a3,f1)<topic>") { graph, _ in
+            for case let layer as GILayer in graph.layers {
+                let y = try #require(layer.value(forKey: "y") as? Double)
+                #expect(y == Double(layer.index))
+            }
+        }
     }
 
     @Test("Cubic handles scale with vertical span", arguments: [1, 2, 4])
     func directConnectionUsesContinuousBezier(span: Int) throws {
-        try withGraph("r0 - a1(r0)<main>") { graph, history in
+        try withGraph("r0 - a1(r0) - a2<main>") { graph, history in
             let child = try #require(graph.node(for: history.mockCommit(withName: "a1")))
             let parent = try #require(graph.node(for: history.mockCommit(withName: "r0")))
             child.setValue(1.0, forKey: "x")
@@ -686,7 +770,7 @@ struct GraphLayoutTests {
             let start = view.position(for: child)
             let end = view.position(for: parent)
             // The arrival handle is diagonal and still half the vertical span.
-            let point = wideArrivalQuarterPoint(from: start, to: end)
+            let point = wideArrivalQuarterPoint(from: start, to: end, diagonalStart: true)
             let sx = Double(bitmap.pixelsWide) / view.bounds.width
             let sy = Double(bitmap.pixelsHigh) / view.bounds.height
             let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
@@ -712,7 +796,7 @@ struct GraphLayoutTests {
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
             let start = view.position(for: child)
-            let point = wideArrivalQuarterPoint(from: start, to: view.position(for: parent))
+            let point = wideArrivalQuarterPoint(from: start, to: view.position(for: parent), diagonalStart: false)
             let sx = Double(bitmap.pixelsWide) / view.bounds.width
             let sy = Double(bitmap.pixelsHigh) / view.bounds.height
             let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
