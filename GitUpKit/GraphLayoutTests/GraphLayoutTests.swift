@@ -15,6 +15,47 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift color ownership follows first parents and preserves seeded owners")
+    func swiftColorOwnershipPreservesFirstParents() throws {
+        try withGraph("r0 - a1(r0) - a2 - a3\nf0(r0) - f1 - f2<topic>\nm1(a3,f2)<main>", compact: false, virtual: true) { graph, history in
+            let main = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let topic = try #require(graph.node(for: history.mockCommit(withName: "f2")))
+            let trunk = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let fork = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let branches = try #require(graph.branches as? [GIBranch])
+            let mainBranch = try #require(branches.first { $0.tipNode.commit === main.commit })
+            let topicBranch = try #require(branches.first { $0.tipNode.commit === topic.commit })
+            let mainCommit = try #require(main.commit)
+            let topicCommit = try #require(topic.commit)
+            let trunkCommit = try #require(trunk.commit)
+            let forkCommit = try #require(fork.commit)
+            let seeds = [NSNumber(value: trunkCommit.autoIncrementID): mainBranch, NSNumber(value: forkCommit.autoIncrementID): topicBranch]
+            let nodes = try #require(graph.nodes as? [GINode])
+            for ordered in [nodes, Array(nodes.reversed())] {
+                let owners = GICompactBranchColors.colorOwners(nodes: ordered, owningBranches: seeds)
+                #expect(owners[NSNumber(value: mainCommit.autoIncrementID)] === mainBranch)
+                #expect(owners[NSNumber(value: topicCommit.autoIncrementID)] === topicBranch)
+                #expect(owners[NSNumber(value: trunkCommit.autoIncrementID)] === mainBranch)
+                #expect(owners[NSNumber(value: forkCommit.autoIncrementID)] === topicBranch)
+            }
+        }
+    }
+
+    @Test("Swift color ownership falls back to the drawing branch and memoizes ancestry")
+    func swiftColorOwnershipPreservesFallback() throws {
+        try withGraph("a0 - a1 - a2<main>", compact: false) { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let branch = try #require(tip.primaryLine?.branch)
+            let owners = GICompactBranchColors.colorOwners(nodes: [tip, tip], owningBranches: [:])
+            #expect(owners.count == 3)
+            for name in ["a0", "a1", "a2"] {
+                let commit = try #require(history.mockCommit(withName: name))
+                #expect(owners[NSNumber(value: commit.autoIncrementID)] === branch)
+            }
+            #expect(GICompactBranchColors.colorOwners(nodes: [], owningBranches: owners) == owners)
+        }
+    }
+
     @Test("Swift branch colors retain UTF-16 hashing and unsigned overflow")
     func swiftBranchColorsPreserveHashing() {
         let cases: [(String, UInt)] = [
