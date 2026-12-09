@@ -1125,7 +1125,7 @@ struct GraphLayoutTests {
         }
     }
 
-    @Test("Endpoint departures use diagonals only when connections occupy both sides", arguments: [false, true], [-1.0, 1.0])
+    @Test("Endpoint handles stay vertical and half the gap even with connections on both sides", arguments: [false, true], [-1.0, 1.0])
     func endpointDepartureAccountsForBothSides(opposite: Bool, direction: Double) throws {
         try withGraph("r0 - a1(r0) - a2 - a3<main>\ns0(a1)\nm1(a3,s0)<topic>") { graph, history in
             let tip = try #require(graph.node(for: history.mockCommit(withName: "m1")))
@@ -1139,7 +1139,7 @@ struct GraphLayoutTests {
             view.graph = graph
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            let point = wideArrivalQuarterPoint(from: view.position(for: tip), to: view.position(for: left), diagonalStart: opposite, diagonalEnd: false)
+            let point = wideArrivalQuarterPoint(from: view.position(for: tip), to: view.position(for: left), diagonalStart: false, diagonalEnd: false)
             let sx = Double(bitmap.pixelsWide) / view.bounds.width
             let sy = Double(bitmap.pixelsHigh) / view.bounds.height
             let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
