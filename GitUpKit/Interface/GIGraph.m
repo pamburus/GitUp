@@ -515,20 +515,11 @@
   _size = CGSizeMake(maxX, self.layers.count - 1);
 }
 
-// First-parent length describes continuity, rather than the size of merged history.
-// Memoize it iteratively so large repositories don't require recursive walks.
 - (void)_computeCompactNodePositions {
-  NSUInteger spacing = 4;
-  while (1) {
-    @autoreleasepool {
-      if ([self _computeCompactNodePositionsWithSpacing:spacing]) {
-        return;
-      }
-    }
-    // Release temporary ancestry and occupancy tables before retrying. Doubling
-    // bounds the number of complete passes for crowded integration corridors.
-    spacing *= 2;
-  }
+  GICompactLayoutResult* result = [GICompactLayout computeWithNodes:_nodes layers:_layers lines:_lines branches:_branches mutation:self];
+  _size = result.size;
+  _compactCommitBranches = result.owningBranches;
+  _branches = [result.orderedBranches mutableCopy];
 }
 
 - (void)placeCompactNode:(GINode*)node column:(CGFloat)column {
@@ -547,14 +538,6 @@
   [layer sortNodesByPosition];
 }
 
-- (BOOL)_computeCompactNodePositionsWithSpacing:(NSUInteger)spacing {
-  GICompactLayoutResult* result = [GICompactLayout computeWithNodes:_nodes layers:_layers lines:_lines branches:_branches spacing:spacing mutation:self];
-  if (!result) return NO;
-  _size = result.size;
-  _compactCommitBranches = result.owningBranches;
-  _branches = [result.orderedBranches mutableCopy];
-  return YES;
-}
 
 #if __GI_HAS_APPKIT__
 

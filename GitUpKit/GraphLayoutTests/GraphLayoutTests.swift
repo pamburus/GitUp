@@ -15,6 +15,43 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift layout retries crowded corridors without changing final geometry")
+    func swiftLayoutCoordinatorRetriesCrowdedCorridors() throws {
+        var notation = "r0 - s1(r0)"
+        for index in 2...50 { notation += " - s\(index)" }
+        notation += "<stable>\nd0(r0)\n"
+        for index in 1...32 { notation += "m\(index)(d0,s\(index))\n" }
+        notation += "d1(d0," + (1...32).map { "m\($0)" }.joined(separator: ",") + ")<develop>"
+        try withGraph(notation) { graph, _ in
+            let nodes = try #require(graph.nodes as? [GINode])
+            let layers = try #require(graph.layers as? [GILayer])
+            let lines = try #require(graph.lines as? [GILine])
+            let branches = try #require(graph.branches as? [GIBranch])
+            let mutation = try #require(graph as? any GICompactLayoutMutation)
+            let expectedNodes = nodes.map { $0.x }
+            let expectedLines = lines.map { $0.x }
+            let expectedSize = graph.size
+            #expect(GICompactLayout.compute(nodes: nodes, layers: layers, lines: lines, branches: branches, spacing: 4, mutation: mutation) == nil)
+            let result = GICompactLayout.compute(nodes: nodes, layers: layers, lines: lines, branches: branches, mutation: mutation)
+            #expect(nodes.map { $0.x } == expectedNodes)
+            #expect(lines.map { $0.x } == expectedLines)
+            #expect(result.size == expectedSize && result.orderedBranches == branches)
+        }
+    }
+
+    @Test("Swift empty layout leaves existing graph coordinates untouched")
+    func swiftLayoutCoordinatorPreservesEmptyInput() throws {
+        try withGraph("a0<main>", compact: false) { graph, _ in
+            let node = try #require((graph.nodes as? [GINode])?.first)
+            let original = node.x
+            let mutation = try #require(graph as? any GICompactLayoutMutation)
+            let result = GICompactLayout.compute(nodes: [], layers: [], lines: [], branches: [], mutation: mutation)
+            #expect(result.size == .zero)
+            #expect(result.owningBranches.isEmpty && result.orderedBranches.isEmpty)
+            #expect(abs(node.x - original) < 0.000001)
+        }
+    }
+
     @Test("Swift layout coordinator preserves complete graph geometry", arguments: [
         "a0 - a1 - a2<main>",
         "a0 - a1 - a2 - a3 - a4 - a5 - a6<main>\nf0(a1) - f1 - f2[origin/topic]\ng0(a2) - g1[origin/other]",
