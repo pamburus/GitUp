@@ -703,7 +703,7 @@ static void _AddClippedLineSegment(CGContextRef context, CGFloat x0, CGFloat y0,
   CGContextAddLineToPoint(context, x0 + (x1 - x0) * endParameter, y0 + dy * endParameter);
 }
 
-static void _StrokeLinePath(GILine* line, CGContextRef context, CGPathRef path, CGFloat width, BOOL dashed) {
+static void _StrokeLinePath(GILine* line, CGContextRef context, CGPathRef path, CGFloat width, BOOL dashed, NSColor* color) {
   CGContextSaveGState(context);
   if (path) {
     CGContextAddPath(context, path);
@@ -716,7 +716,7 @@ static void _StrokeLinePath(GILine* line, CGContextRef context, CGPathRef path, 
   } else {
     CGContextSetLineDash(context, 0, NULL, 0);
   }
-  CGContextSetStrokeColorWithColor(context, line.color.CGColor);
+  CGContextSetStrokeColorWithColor(context, color.CGColor);
   CGContextStrokePath(context);
   CGContextRestoreGState(context);
 }
@@ -1084,16 +1084,16 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
       CGFloat transitionY = CONVERT_Y(offset - firstRealNode.layer.y);
       _SplitLinePath(path, transitionY, solidPath, dashedPath);
       if (!CGPathIsEmpty(solidPath)) {
-        _StrokeLinePath(line, context, solidPath, line.branchMainLine ? kMainLineWidth : kSubLineWidth, NO);
+        _StrokeLinePath(line, context, solidPath, line.branchMainLine ? kMainLineWidth : kSubLineWidth, NO, line.color);
       }
       if (!CGPathIsEmpty(dashedPath)) {
-        _StrokeLinePath(line, context, dashedPath, kSubLineWidth, YES);
+        _StrokeLinePath(line, context, dashedPath, kSubLineWidth, YES, line.color);
       }
       CGPathRelease(solidPath);
       CGPathRelease(dashedPath);
       CGPathRelease(path);
     } else {
-      _StrokeLinePath(line, context, NULL, line.branchMainLine ? kMainLineWidth : kSubLineWidth, NO);
+      _StrokeLinePath(line, context, NULL, line.branchMainLine ? kMainLineWidth : kSubLineWidth, NO, line.color);
     }
   }
 
@@ -1122,9 +1122,13 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
                ![first.commit.parents.firstObject isEqualToCommit:incoming.commit];
   BOOL prefix = YES;
   BOOL mergePrefix = merge;
+  NSColor* firstParentColor = firstReal.color;
   for (NSUInteger i = 1; i < nodes.count; ++i) {
     GINode* child = nodes[i - 1];
     GINode* parent = nodes[i];
+    if (!child.dummy) {
+      firstParentColor = child.color;
+    }
     if (child == firstReal) {
       prefix = NO;
     }
@@ -1143,7 +1147,11 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
     CGContextBeginPath(context);
     CGContextMoveToPoint(context, start.x, start.y);
     CGContextAddCurveToPoint(context, start.x, start.y - bend, end.x, end.y + bend, end.x, end.y);
-    _StrokeLinePath(line, context, NULL, line.branchMainLine && !dashed ? kMainLineWidth : kSubLineWidth, dashed);
+    // A drawing line can continue into ancestry owned by another trunk.
+    // Keep the most recent real child's color across dummy waiting rows;
+    // their commit points ahead to the ancestor we have not reached yet.
+    NSColor* color = mergePrefix ? incoming.color : firstParentColor;
+    _StrokeLinePath(line, context, NULL, line.branchMainLine && !dashed ? kMainLineWidth : kSubLineWidth, dashed, color);
     if (parent == incoming) {
       mergePrefix = NO;
     }
