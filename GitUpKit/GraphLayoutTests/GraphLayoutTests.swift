@@ -15,6 +15,39 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift branch palette selection collects full local and remote names")
+    func swiftBranchPalettePreservesReferenceNames() throws {
+        try withGraph("a0 - a1<main><alias>[origin/main]{v1}", compact: false) { graph, _ in
+            let branch = try #require((graph.branches as? [GIBranch])?.first)
+            let expected = GICompactBranchColors.colorIndex(referenceNames: ["refs/heads/main", "refs/heads/alias", "refs/remotes/origin/main"], fallbackSHA: "unused", paletteSize: 7)
+            #expect(GICompactBranchColors.paletteIndex(for: branch, paletteSize: 7) == expected)
+        }
+        try withGraph("a0 - a1{v1}", compact: false) { graph, history in
+            let branch = try #require((graph.branches as? [GIBranch])?.first)
+            let commit = try #require(history.mockCommit(withName: "a1"))
+            let sha = try #require(commit.sha1)
+            #expect(GICompactBranchColors.paletteIndex(for: branch, paletteSize: 7) == GICompactBranchColors.colorIndex(referenceNames: [], fallbackSHA: sha, paletteSize: 7))
+        }
+    }
+
+    @Test("Swift connector colors follow the first real commit after the source")
+    func swiftConnectorColorOwnerPreservesFirstRealCommit() throws {
+        try withGraph("r0 - a1(r0) - a2\nf0(r0) - f1<topic>\nm1(a2,f1)<main>", compact: false, virtual: true) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let side = try #require(graph.node(for: history.mockCommit(withName: "f1")))
+            let line = try #require((graph.lines as? [GILine])?.first {
+                !$0.isBranchMainLine && ($0.nodes.first as? GINode) === source && ($0.nodes as? [GINode])?.contains(side) == true
+            })
+            let branches = try #require(graph.branches as? [GIBranch])
+            let main = try #require(branches.first { $0.tipNode.commit === source.commit })
+            let topic = try #require(branches.first { $0.tipNode.commit === side.commit })
+            let sourceCommit = try #require(source.commit)
+            let sideCommit = try #require(side.commit)
+            let owners = [NSNumber(value: sourceCommit.autoIncrementID): main, NSNumber(value: sideCommit.autoIncrementID): topic]
+            #expect(GICompactBranchColors.connectorOwner(for: line, colorOwners: owners) === topic)
+        }
+    }
+
     @Test("Swift local trunk corridors retain asymmetric insertion boundaries")
     func swiftTrunkCorridorPreservesBoundaries() {
         let corridor = GICompactTrunkCorridor(lanes: [11, 5, 8])
