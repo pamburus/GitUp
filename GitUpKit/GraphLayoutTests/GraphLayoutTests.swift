@@ -664,6 +664,13 @@ struct GraphLayoutTests {
         }
     }
 
+    private func wideArrivalQuarterPoint(from start: NSPoint, to end: NSPoint) -> NSPoint {
+        let drop = start.y - end.y
+        let direction: CGFloat = end.x > start.x ? 1 : -1
+        return NSPoint(x: start.x + (end.x - start.x) * 0.15625 - direction * drop * 0.0703125 / sqrt(2),
+                       y: start.y - drop * (0.296875 + 0.0703125 * (1 - 1 / sqrt(2))))
+    }
+
     @Test("Cubic handles scale with vertical span", arguments: [1, 2, 4])
     func directConnectionUsesContinuousBezier(span: Int) throws {
         try withGraph("r0 - a1(r0)<main>") { graph, history in
@@ -678,8 +685,8 @@ struct GraphLayoutTests {
             view.cacheDisplay(in: view.bounds, to: bitmap)
             let start = view.position(for: child)
             let end = view.position(for: parent)
-            // Quarter point of a cubic whose handles are half its vertical span.
-            let point = NSPoint(x: start.x + (end.x - start.x) * 0.15625, y: start.y - (start.y - end.y) * 0.296875)
+            // The arrival handle is diagonal and still half the vertical span.
+            let point = wideArrivalQuarterPoint(from: start, to: end)
             let sx = Double(bitmap.pixelsWide) / view.bounds.width
             let sy = Double(bitmap.pixelsHigh) / view.bounds.height
             let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
@@ -705,11 +712,74 @@ struct GraphLayoutTests {
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
             let start = view.position(for: child)
-            let point = NSPoint(x: start.x + 300 * 0.15625, y: start.y - 30 * 0.296875)
+            let point = wideArrivalQuarterPoint(from: start, to: view.position(for: parent))
             let sx = Double(bitmap.pixelsWide) / view.bounds.width
             let sy = Double(bitmap.pixelsHigh) / view.bounds.height
             let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
             let expected = try #require((child.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            #expect(abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent) < 0.15)
+        }
+    }
+
+    @Test("Wide waiting arrivals borrow height only in clear corridors", arguments: [false, true])
+    func wideWaitingArrivalUsesAvailableHeight(blocked: Bool) throws {
+        try withGraph("r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>") { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let nodes = try #require(tip.primaryLine.nodes as? [GINode])
+            let startNode = try #require(nodes.first { $0.isDummy })
+            for case let node as GINode in graph.nodes {
+                node.setValue(0.0, forKey: "x")
+            }
+            for node in nodes where node !== root {
+                node.setValue(11.0, forKey: "x")
+            }
+            root.setValue(1.0, forKey: "x")
+            if blocked {
+                let obstacle = try #require(graph.node(for: history.mockCommit(withName: "a4")))
+                // Put a real commit directly on the proposed diagonal-arrival curve.
+                obstacle.setValue(8.66, forKey: "x")
+            }
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let start = view.position(for: startNode)
+            let end = view.position(for: root)
+            let point = wideArrivalQuarterPoint(from: start, to: end)
+            let sx = Double(bitmap.pixelsWide) / view.bounds.width
+            let sy = Double(bitmap.pixelsHigh) / view.bounds.height
+            let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
+            let expected = try #require((tip.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
+            let difference = abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent)
+            #expect(blocked ? difference > 0.5 : difference < 0.15)
+        }
+    }
+
+    @Test("Nested arrivals both use all available waiting rows", arguments: [1.0, -1.0])
+    func nestedWaitingArrivalsUseAvailableHeight(direction: Double) throws {
+        try withGraph("r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(a1)<inner>\ng0(r0)<outer>") { graph, history in
+            let inner = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let outer = try #require(graph.node(for: history.mockCommit(withName: "g0")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            for case let node as GINode in graph.nodes { node.setValue(direction, forKey: "x") }
+            for (tip, lane) in [(inner, 11.0), (outer, 12.0)] {
+                for case let node as GINode in tip.primaryLine.nodes where node === tip || node.isDummy {
+                    node.setValue(direction * lane, forKey: "x")
+                }
+            }
+            let nodes = try #require(outer.primaryLine.nodes as? [GINode])
+            let startNode = try #require(nodes.first { $0.isDummy })
+            let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+            view.graph = graph
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let start = view.position(for: startNode), end = view.position(for: root)
+            let point = wideArrivalQuarterPoint(from: start, to: end)
+            let sx = Double(bitmap.pixelsWide) / view.bounds.width
+            let sy = Double(bitmap.pixelsHigh) / view.bounds.height
+            let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
+            let expected = try #require((outer.value(forKey: "color") as? NSColor)?.usingColorSpace(.deviceRGB))
             #expect(abs(actual.redComponent - expected.redComponent) + abs(actual.greenComponent - expected.greenComponent) + abs(actual.blueComponent - expected.blueComponent) < 0.15)
         }
     }
