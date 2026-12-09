@@ -24,6 +24,24 @@
 #define COMMIT_SKIPPED(c) skipped[c.autoIncrementID]
 #define MAP_COMMIT_TO_NODE(c) _mapping[c.autoIncrementID]
 
+typedef struct {
+  CGPoint start, end;
+  __unsafe_unretained GILine* line;
+} GIConnectorObstacle;
+
+static CGFloat _ConnectorOrientation(CGPoint a, CGPoint b, CGPoint c) {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+// Count proper crossings, excluding shared endpoints. Straight sections through
+// waiting nodes are coalesced, so long histories do not multiply the work.
+static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) {
+  if (MAX(a.y, b.y) < MIN(c.y, d.y) || MAX(c.y, d.y) < MIN(a.y, b.y) ||
+      MAX(a.x, b.x) < MIN(c.x, d.x) || MAX(c.x, d.x) < MIN(a.x, b.x)) return NO;
+  return _ConnectorOrientation(a, b, c) * _ConnectorOrientation(a, b, d) < -0.0001 &&
+         _ConnectorOrientation(c, d, a) * _ConnectorOrientation(c, d, b) < -0.0001;
+}
+
 @implementation GIGraph {
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
@@ -1161,6 +1179,106 @@
       }
     }
   }
+  // Reserve a fresh column when a pure merge connector was pushed outside
+  // its endpoints by full-height lane occupancy. Inserting a column preserves
+  // every existing lane's order and makes room without retrying trunk spacing.
+  void (^insertColumn)(CGFloat) = ^(CGFloat insertion) {
+    for (GINode* node in _nodes) {
+      if (node.x >= insertion) ++node.x;
+    }
+    for (GILine* line in _lines) {
+      if (line.x >= insertion) ++line.x;
+    }
+    NSMutableSet<NSNumber*>* shiftedPadding = [NSMutableSet set];
+    for (NSNumber* column in titlePaddingColumns) {
+      [shiftedPadding addObject:@(column.doubleValue >= insertion ? column.doubleValue + 1 : column.doubleValue)];
+    }
+    [titlePaddingColumns setSet:shiftedPadding];
+  };
+  NSMutableData* obstacleData = [NSMutableData data];
+  for (GILine* line in _lines) {
+    NSArray<GINode*>* nodes = line.nodes;
+    for (NSUInteger first = 0; first + 1 < nodes.count;) {
+      NSUInteger last = first + 1;
+      while (last + 1 < nodes.count && nodes[first].x == nodes[last].x && nodes[last].x == nodes[last + 1].x) ++last;
+      GIConnectorObstacle segment = { CGPointMake(nodes[first].x, nodes[first].layer.y),
+                                      CGPointMake(nodes[last].x, nodes[last].layer.y), line };
+      [obstacleData appendBytes:&segment length:sizeof(segment)];
+      first = last;
+    }
+  }
+  CGFloat firstLocalTrunk = CGFLOAT_MAX, lastLocalTrunk = -CGFLOAT_MAX;
+  for (GIBranch* branch in displayBranches) {
+    if (branch.localBranches.count) {
+      firstLocalTrunk = MIN(firstLocalTrunk, branch.mainLine.x);
+      lastLocalTrunk = MAX(lastLocalTrunk, branch.mainLine.x);
+    }
+  }
+  for (GILine* line in _lines) {
+    NSArray<GINode*>* nodes = line.nodes;
+    GINode* source = nodes.firstObject;
+    NSUInteger connectionEnd = 1;
+    while (connectionEnd < nodes.count && nodes[connectionEnd].dummy) ++connectionEnd;
+    if (connectionEnd >= nodes.count) continue;
+    GINode* destination = nodes[connectionEnd];
+    if (line.branchMainLine || source.dummy || destination.dummy ||
+        owners[@(source.commit.autoIncrementID)] || !owners[@(destination.commit.autoIncrementID)] ||
+        ![source.commit.parents containsObject:destination.commit] ||
+        [source.commit.parents.firstObject isEqualToCommit:destination.commit]) continue;
+    CGFloat lower = MIN(source.x, destination.x), upper = MAX(source.x, destination.x);
+    if (upper <= lower || connectionEnd < 2) continue;
+    BOOL outside = NO, pure = YES;
+    for (NSUInteger i = 1; i < connectionEnd; ++i) {
+      if (!nodes[i].dummy || nodes[i].primaryLine != line) { pure = NO; break; }
+      outside |= nodes[i].x < lower || nodes[i].x > upper;
+    }
+    if (!pure || !outside) continue;
+    GIConnectorObstacle* obstacles = obstacleData.mutableBytes;
+    NSUInteger obstacleCount = obstacleData.length / sizeof(GIConnectorObstacle);
+    CGFloat lane = floor((lower + upper) / 2) + 1;
+    NSUInteger bestCrossings = NSUIntegerMax;
+    CGFloat bestDeparture = CGFLOAT_MAX;
+    // Evaluate gaps before inserting a column. Half-cell coordinates identify
+    // the same lane order without mutating existing positions for each trial.
+    for (CGFloat candidate = floor(lower) + 1; candidate <= upper; ++candidate) {
+      CGFloat x = candidate - 0.5;
+      CGFloat height = destination.layer.y - source.layer.y;
+      CGPoint route[4] = { CGPointMake(source.x, source.layer.y),
+                           CGPointMake(x, source.layer.y + MIN(fabs(x - source.x), height / 2)),
+                           CGPointMake(x, destination.layer.y - MIN(fabs(destination.x - x), height / 2)),
+                           CGPointMake(destination.x, destination.layer.y) };
+      NSUInteger count = 0;
+      for (NSUInteger i = 0; i < obstacleCount; ++i) {
+        if (obstacles[i].line == line) continue;
+        for (NSUInteger j = 0; j < 3; ++j) {
+          if (_ConnectorSegmentsCross(route[j], route[j + 1], obstacles[i].start, obstacles[i].end)) ++count;
+        }
+      }
+      CGFloat departure = fabs(x - source.x);
+      if (count < bestCrossings || (count == bestCrossings && departure < bestDeparture)) {
+        bestCrossings = count;
+        bestDeparture = departure;
+        lane = candidate;
+      }
+    }
+    // Temporary routing must not expand the permanent trunk corridor. Its
+    // existing lanes are reused; new capacity belongs outside those trunks.
+    if (lane > firstLocalTrunk && lane <= lastLocalTrunk) continue;
+    insertColumn(lane);
+    if (firstLocalTrunk >= lane) ++firstLocalTrunk;
+    if (lastLocalTrunk >= lane) ++lastLocalTrunk;
+    for (NSUInteger i = 0; i < obstacleCount; ++i) {
+      if (obstacles[i].start.x >= lane) ++obstacles[i].start.x;
+      if (obstacles[i].end.x >= lane) ++obstacles[i].end.x;
+    }
+    for (NSUInteger i = 1; i < connectionEnd; ++i) nodes[i].x = lane;
+    line.x = lane;
+    for (NSUInteger i = 0; i < obstacleCount; ++i) {
+      if (obstacles[i].line != line) continue;
+      if (obstacles[i].start.y > source.layer.y && obstacles[i].start.y < destination.layer.y) obstacles[i].start.x = lane;
+      if (obstacles[i].end.y > source.layer.y && obstacles[i].end.y < destination.layer.y) obstacles[i].end.x = lane;
+    }
+  }
   // Ancestor markers on remote paths may be allocated after nearby lanes fill.
   // Keep these short prefixes beside their actual commit, inserting a column
   // when necessary instead of crossing unrelated branches to reach an outer lane.
@@ -1176,17 +1294,7 @@
     }
     if (!prefixOnly) continue;
     CGFloat insertion = attachment.x;
-    for (GINode* node in _nodes) {
-      if (node.x >= insertion) ++node.x;
-    }
-    for (GILine* line in _lines) {
-      if (line.x >= insertion) ++line.x;
-    }
-    NSMutableSet<NSNumber*>* shiftedPadding = [NSMutableSet set];
-    for (NSNumber* column in titlePaddingColumns) {
-      [shiftedPadding addObject:@(column.doubleValue >= insertion ? column.doubleValue + 1 : column.doubleValue)];
-    }
-    titlePaddingColumns = shiftedPadding;
+    insertColumn(insertion);
     for (NSUInteger i = 0; i + 1 < nodes.count; ++i) nodes[i].x = insertion;
     branch.mainLine.x = insertion;
   }

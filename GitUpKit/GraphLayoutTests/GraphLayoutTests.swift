@@ -98,6 +98,46 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Remote merge connectors stay between their temporary source and trunk parent")
+    func remoteMergeConnectorUsesEndpointCorridor() throws {
+        let main = "r0 - a1(r0)" + (2...30).map { " - a\($0)" }.joined() + "<main>"
+        let topics = (0..<8).map { "f\($0)x0(a1) - f\($0)x1(f\($0)x0)\nm\($0)(f\($0)x1,a2)[origin/topic-\($0)]" }.joined(separator: "\n")
+        try withGraph(main + "\n" + topics, virtual: true) { graph, history in
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let parentX = try #require(parent.value(forKey: "x") as? Double)
+            for index in 0..<8 {
+                let source = try #require(graph.node(for: history.mockCommit(withName: "m\(index)")))
+                let sourceX = try #require(source.value(forKey: "x") as? Double)
+                let route = try #require((graph.lines as? [GILine])?.first {
+                    ($0.nodes.first as? GINode) === source && ($0.nodes as? [GINode])?.contains { $0 === parent } == true
+                })
+                for case let node as GINode in route.nodes where node.isDummy && node.layer.index < parent.layer.index {
+                    let lane = try #require(node.value(forKey: "x") as? Double)
+                    #expect(lane >= min(sourceX, parentX) && lane <= max(sourceX, parentX))
+                }
+            }
+        }
+    }
+
+    @Test("An older trunk connection stays outside newer side paths")
+    func olderConnectorAvoidsNewerSidePaths() throws {
+        let main = "r0 - a1(r0)" + (2...30).map { " - a\($0)" }.joined() + "<main>"
+        let newer = (0..<6).map { "g\($0)x0(a3) - g\($0)x1(g\($0)x0)[origin/newer-\($0)]" }.joined(separator: "\n")
+        try withGraph(main + "\n" + newer + "\nf0(a1) - f1\nm0(f1,a2)[origin/older]", virtual: true) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m0")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let connector = try #require((graph.lines as? [GILine])?.first {
+                ($0.nodes.first as? GINode) === source && ($0.nodes as? [GINode])?.contains { $0 === parent } == true
+            })
+            let waiting = try #require((connector.nodes as? [GINode])?.first { $0.isDummy })
+            let lane = try #require(waiting.value(forKey: "x") as? Double)
+            for index in 0..<6 {
+                let newerLane = try x("g\(index)x1", graph, history)
+                #expect(lane < newerLane)
+            }
+        }
+    }
+
     @Test("Many long waiting branches do not stall curve planning")
     func manyWaitingBranchesRemainResponsive() throws {
         let trunk = "r0 - a1(r0)" + (2...60).map { " - a\($0)" }.joined() + "<main>"

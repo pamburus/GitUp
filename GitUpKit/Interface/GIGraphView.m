@@ -1213,6 +1213,25 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
       }
       if (first + 1 < last) arrivals[@(first + 1)] = [NSValue valueWithRange:NSMakeRange(first, last - first)];
     }
+    // Short merge connectors need no intermediate waiting track when one
+    // cubic fits between their endpoints without reversing its x direction.
+    NSUInteger mergeEnd = 1;
+    while (mergeEnd < nodes.count && nodes[mergeEnd].dummy) ++mergeEnd;
+    if (mergeEnd > 1 && mergeEnd < nodes.count && !nodes[0].dummy &&
+        nodes[0].commit.parents.count > 1 &&
+        [nodes[0].commit.parents containsObject:nodes[mergeEnd].commit] &&
+        ![nodes[0].commit.parents.firstObject isEqualToCommit:nodes[mergeEnd].commit]) {
+      GICompactCurve curve = _CompactCurve(nodes, NSMakeRange(0, mergeEnd));
+      CGFloat width = fabs(curve.end.x - curve.start.x), height = curve.end.y - curve.start.y;
+      CGFloat direction = curve.end.x >= curve.start.x ? 1 : -1;
+      BOOL monotone = direction * (curve.firstControl.x - curve.start.x) >= 0 &&
+                      direction * (curve.secondControl.x - curve.firstControl.x) >= 0 &&
+                      direction * (curve.end.x - curve.secondControl.x) >= 0;
+      if (width > kEpsilon && height <= 2 * sqrt(2) * width && monotone) {
+        [arrivals removeAllObjects];
+        arrivals[@(mergeEnd)] = [NSValue valueWithRange:NSMakeRange(0, mergeEnd)];
+      }
+    }
     plans[key] = arrivals;
   }
   // Plan neighbours together. Their proposed curves, rather than their old
@@ -1270,7 +1289,7 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
           while (arrivals[endValue]) {
             NSRange proposed = arrivals[endValue].rangeValue;
             NSUInteger first = proposed.location, end = NSMaxRange(proposed);
-            BOOL departure = !((GINode*)line.nodes[first]).dummy;
+            BOOL departure = endValue.unsignedIntegerValue == first + 1;
             GICompactCurve curve = _CompactCurve(line.nodes, NSMakeRange(first, end - first));
             // Records describe segments by identity. NSArray hashes collide for
             // equal-length records, making a value-based set quadratic here.
