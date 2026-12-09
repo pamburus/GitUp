@@ -661,25 +661,6 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   NSArray<NSArray<GIBranch*>*>* sideGroups = grouping.sideGroups;
   NSSet<GIBranch*>* relatedSatellites = grouping.relatedSatellites;
   NSMutableArray<GILine*>* lines = [NSMutableArray array];
-  BOOL (^joinsAncestorFan)(GCHistoryCommit*) = ^BOOL(GCHistoryCommit* anchor) {
-    GIBranch* owner = owningBranches[@(anchor.autoIncrementID)];
-    NSUInteger youngest = 0;
-    NSUInteger oldest = NSUIntegerMax;
-    for (GIBranch* branch in branches) {
-      GCHistoryCommit* tip = projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)];
-      if (tip && owningBranches[@(tip.autoIncrementID)] == owner) {
-        NSUInteger length = [lengths[@(tip.autoIncrementID)] unsignedIntegerValue];
-        oldest = MIN(oldest, length);
-        youngest = MAX(youngest, length);
-      }
-    }
-    NSUInteger attachment = [lengths[@(anchor.autoIncrementID)] unsignedIntegerValue];
-    NSUInteger trunkTip = [lengths[@(owner.tipNode.commit.autoIncrementID)] unsignedIntegerValue];
-    // A direct continuation of the trunk tip also belongs inside its older
-    // virtual refs, even when only one such marker is displayed.
-    return (oldest < youngest && attachment >= oldest && attachment <= youngest) ||
-        (oldest != NSUIntegerMax && attachment == trunkTip);
-  };
   for (GIBranch* branch in branches) {
     if (!projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
       [lines addObject:branch.mainLine];
@@ -740,7 +721,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     GINode* tipNode = line.nodes.firstObject;
     GCHistoryCommit* projectedTipAnchor = line.branchMainLine ? projectedTipAnchors[@(tipNode.commit.autoIncrementID)] : nil;
     GCHistoryCommit* satelliteAnchor = projectedTipAnchor ?: (line.branchMainLine ? satelliteAnchors[@(tipNode.commit.autoIncrementID)] : nil);
-    BOOL ancestorFan = projectedTipAnchor || (satelliteAnchor && ![relatedSatellites containsObject:line.branch] && joinsAncestorFan(satelliteAnchor));
+    BOOL ancestorFan = projectedTipAnchor || (satelliteAnchor && ![relatedSatellites containsObject:line.branch] && [grouping joinsAncestorFan:satelliteAnchor]);
     BOOL projectedLabelPadding = line.branchMainLine && [multilineTipCommits containsObject:@(tipNode.commit.autoIncrementID)];
     if (line.branchMainLine && !satelliteAnchor) {
       // The original drawing line can belong to a different branch than its

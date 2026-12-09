@@ -6,12 +6,22 @@ public final class GICompactSideGroups: NSObject {
     @objc public let sideGroups: [[GIBranch]]
     @objc public let relatedSatellites: Set<GIBranch>
 
+    private let owningBranches: [NSNumber: GIBranch]
+    private let displayBranches: [GIBranch]
+    private let projectedTipAnchors: [NSNumber: GCHistoryCommit]
+    private let lengths: [NSNumber: NSNumber]
+
     @objc public init(
         ranking: GICompactBranchRanking,
         selection: GICompactBranchSelection,
         ownership: GICompactBranchOwnership,
         tips: GICompactTipClassification
     ) {
+        owningBranches = ownership.owningBranches
+        displayBranches = ownership.displayBranches
+        projectedTipAnchors = tips.projectedTipAnchors
+        lengths = ranking.lengths
+
         var remoteFamilies: [UInt: Int] = [:]
         var families: [[GIBranch]] = []
         for branch in selection.satelliteBranches {
@@ -84,4 +94,27 @@ public final class GICompactSideGroups: NSObject {
         relatedSatellites = related
         super.init()
     }
+
+    /// Keeps side paths inside a trunk's ordered ancestor markers, including
+    /// a direct continuation of its tip when just one marker is displayed.
+    @objc public func joinsAncestorFan(_ anchor: GCHistoryCommit) -> Bool {
+        let owner = owningBranches[NSNumber(value: anchor.autoIncrementID)]
+        var youngest: UInt = 0
+        var oldest = UInt.max
+        for branch in displayBranches {
+            guard let commit = branch.tipNode?.commit,
+                  let tip = projectedTipAnchors[NSNumber(value: commit.autoIncrementID)],
+                  owningBranches[NSNumber(value: tip.autoIncrementID)] === owner else { continue }
+            let length = lengths[NSNumber(value: tip.autoIncrementID)]?.uintValue ?? 0
+            oldest = min(oldest, length)
+            youngest = max(youngest, length)
+        }
+        let attachment = lengths[NSNumber(value: anchor.autoIncrementID)]?.uintValue ?? 0
+        let trunkTip = owner?.tipNode?.commit.flatMap {
+            lengths[NSNumber(value: $0.autoIncrementID)]?.uintValue
+        } ?? 0
+        return (oldest < youngest && attachment >= oldest && attachment <= youngest)
+            || (oldest != UInt.max && attachment == trunkTip)
+    }
+
 }
