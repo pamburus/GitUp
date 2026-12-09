@@ -15,6 +15,42 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift line classification preserves projected precedence and related fan exclusions", arguments: [false, true])
+    func swiftLineClassificationPreservesAnchors(related: Bool) throws {
+        try withGraph("a0 - a1 - a2<older> - a3 - a4 - a5<newer> - a6 - a7 - a8<main>", compact: false, virtual: true) { graph, history in
+            let tip = try #require(history.mockCommit(withName: "a8"))
+            let branch = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit === tip })
+            let line = try #require(branch.mainLine)
+            let anchor = try #require(history.mockCommit(withName: "a2"))
+            let projected = try #require(history.mockCommit(withName: "a5"))
+            let key = NSNumber(value: tip.autoIncrementID)
+            let groups = try sideGroups(for: graph)
+            let relatedBranches: Set<GIBranch> = related ? [branch] : []
+            let satellite = GICompactLineClassification(line: line, projectedTipAnchors: [:], satelliteAnchors: [key: anchor], multilineTipCommits: [key], relatedSatellites: relatedBranches, grouping: groups)
+            #expect(satellite.projectedTipAnchor == nil)
+            #expect(satellite.satelliteAnchor === anchor)
+            #expect(satellite.ancestorFan == !related)
+            #expect(satellite.projectedLabelPadding)
+            let marker = GICompactLineClassification(line: line, projectedTipAnchors: [key: projected], satelliteAnchors: [key: anchor], multilineTipCommits: [], relatedSatellites: relatedBranches, grouping: groups)
+            #expect(marker.projectedTipAnchor === projected && marker.satelliteAnchor === projected)
+            #expect(marker.ancestorFan && !marker.projectedLabelPadding)
+        }
+    }
+
+    @Test("Swift connector classification ignores branch-only markers and padding")
+    func swiftLineClassificationPreservesConnectorRules() throws {
+        try withGraph("r0 - a1(r0) - a2\nf0(r0) - f1\nm1(a2,f1)<main>", compact: false) { graph, history in
+            let line = try #require((graph.lines as? [GILine])?.first { !$0.isBranchMainLine })
+            let tip = try #require((line.nodes.first as? GINode)?.commit)
+            let anchor = try #require(history.mockCommit(withName: "r0"))
+            let key = NSNumber(value: tip.autoIncrementID)
+            let groups = try sideGroups(for: graph)
+            let classification = GICompactLineClassification(line: line, projectedTipAnchors: [key: anchor], satelliteAnchors: [key: anchor], multilineTipCommits: [key], relatedSatellites: [], grouping: groups)
+            #expect(classification.projectedTipAnchor == nil && classification.satelliteAnchor == nil)
+            #expect(!classification.ancestorFan && !classification.projectedLabelPadding)
+        }
+    }
+
     @Test("Swift row relaxation preserves bend room and fixed external parents", arguments: [-1.0, 1.0], [2.0, 100.0])
     func swiftRowRelaxationPreservesParentBounds(direction: Double, width: Double) throws {
         let main = "r0 - a1(r0) - a2 - a3 - a4\nf0(r0) - f1 - f2 - f3\nm1(a4,f3)" + (5...20).map { $0 == 5 ? " - a5(m1)" : " - a\($0)" }.joined() + "<main>"
