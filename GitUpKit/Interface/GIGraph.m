@@ -895,16 +895,9 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   // when necessary instead of crossing unrelated branches to reach an outer lane.
   for (GIBranch* branch in rankedBranches) {
     NSArray<GINode*>* nodes = branch.mainLine.nodes;
-    GINode* first = nodes.firstObject;
-    GINode* attachment = nodes.lastObject;
-    if (!first.dummy || attachment.dummy || branch.localBranches.count ||
-        owners[@(first.commit.autoIncrementID)] || fabs(first.x - attachment.x) <= 2) continue;
-    BOOL prefixOnly = YES;
-    for (NSUInteger i = 0; i + 1 < nodes.count; ++i) {
-      if (!nodes[i].dummy || nodes[i].primaryLine != branch.mainLine) { prefixOnly = NO; break; }
-    }
-    if (!prefixOnly) continue;
-    CGFloat insertion = attachment.x;
+    NSNumber* prefixInsertion = [GICompactPathAnalysis remotePrefixInsertionFor:branch sourceLane:nodes.firstObject.x attachmentLane:nodes.lastObject.x owners:owners];
+    if (!prefixInsertion) continue;
+    CGFloat insertion = prefixInsertion.doubleValue;
     insertColumn(insertion);
     for (NSUInteger i = 0; i + 1 < nodes.count; ++i) nodes[i].x = insertion;
     branch.mainLine.x = insertion;

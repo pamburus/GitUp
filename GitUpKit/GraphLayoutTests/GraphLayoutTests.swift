@@ -15,6 +15,24 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift remote ancestor prefixes retain the two-cell distance threshold", arguments: [-3.0, -2.0, 2.0, 3.0])
+    func swiftRemotePrefixPreservesDistance(distance: Double) throws {
+        try withGraph("a0 - a1 - a2[origin/older] - a3 - a4<main>", compact: false, virtual: true) { graph, _ in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let branch = try #require(branches.first { ($0.tipNode?.commit?.localBranches?.count ?? 0) == 0 })
+            let nodes = try #require(branch.mainLine.nodes as? [GINode])
+            let first = try #require(nodes.first)
+            let attachment = try #require(nodes.last)
+            #expect(first.isDummy && !attachment.isDummy)
+            let expected: NSNumber? = abs(distance) > 2 ? 10 : nil
+            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: branch, sourceLane: 10 + distance, attachmentLane: 10, owners: [:]) == expected)
+            let commit = try #require(first.commit)
+            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: branch, sourceLane: 10 + distance, attachmentLane: 10, owners: [NSNumber(value: commit.autoIncrementID): 0]) == nil)
+            let local = try #require(branches.first { ($0.tipNode?.commit?.localBranches?.count ?? 0) > 0 })
+            #expect(GICompactPathAnalysis.remotePrefixInsertion(for: local, sourceLane: 0, attachmentLane: 10, owners: [:]) == nil)
+        }
+    }
+
     @Test("Swift column compaction handles empty input")
     func swiftColumnMappingHandlesEmptyInput() {
         #expect(GICompactColumnMapping(nodeColumns: [], paddingColumns: []).columns.isEmpty)
