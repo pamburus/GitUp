@@ -615,6 +615,7 @@
 
   // Multiple distinct reference rows need an extra tip cell on either side.
   // A local name and its upstream share one row in compact mode.
+  NSMutableSet<NSNumber*>* titlePaddingColumns = [NSMutableSet set];
   for (GIBranch* branch in branches) {
     NSMutableSet<NSString*>* displayedUpstreams = [NSMutableSet set];
     NSUInteger rows = branch.localBranches.count + branch.tags.count;
@@ -631,6 +632,8 @@
     if (rows > 1) {
       reserve(branch.mainLine.x - 1, branch.tipNode.layer.index);
       reserve(branch.mainLine.x + 1, branch.tipNode.layer.index);
+      [titlePaddingColumns addObject:@(branch.mainLine.x - 1)];
+      [titlePaddingColumns addObject:@(branch.mainLine.x + 1)];
     }
   }
 
@@ -929,6 +932,29 @@
       }
     }
   }
+  // Fixed trunk spacing is an allocation aid, not permanent blank space.
+  // Remove globally empty columns with an order-preserving mapping, retaining
+  // the explicit padding needed by multiline reference labels.
+  NSMutableSet<NSNumber*>* usedColumns = [titlePaddingColumns mutableCopy];
+  for (GINode* node in _nodes) {
+    [usedColumns addObject:@(node.x)];
+  }
+  NSArray<NSNumber*>* orderedColumns = [usedColumns.allObjects sortedArrayUsingSelector:@selector(compare:)];
+  NSMutableDictionary<NSNumber*, NSNumber*>* compactColumns = [NSMutableDictionary dictionary];
+  CGFloat column = orderedColumns.firstObject.doubleValue > 0 ? 1 : 0;
+  for (NSNumber* original in orderedColumns) {
+    compactColumns[original] = @(column++);
+  }
+  for (GINode* node in _nodes) {
+    node.x = compactColumns[@(node.x)].doubleValue;
+  }
+  for (GILine* line in _lines) {
+    NSNumber* compact = compactColumns[@(line.x)];
+    if (compact) {
+      line.x = compact.doubleValue;
+    }
+  }
+
   CGFloat maxX = 0;
   for (GILayer* layer in _layers) {
     layer.y = layer.index;

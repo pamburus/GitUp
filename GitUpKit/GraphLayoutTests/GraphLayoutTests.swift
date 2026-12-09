@@ -331,7 +331,7 @@ struct GraphLayoutTests {
         try withGraph(notation, virtual: true) { graph, history in
             let develop = try x("d4", graph, history)
             let stable = try x("s3", graph, history)
-            #expect(stable == develop + 4)
+            #expect(stable > develop && stable <= develop + 4)
             for name in ["t0", "t1", "t2", "u0", "u1", "u2"] {
                 let position = try x(name, graph, history)
                 #expect(abs(position - develop) <= 2)
@@ -378,7 +378,7 @@ struct GraphLayoutTests {
         try withGraph(notation, virtual: true) { graph, history in
             let develop = try x("d7", graph, history)
             let stable = try x("s2", graph, history)
-            #expect(stable == develop + 4)
+            #expect(stable > develop && stable <= develop + 4)
             for index in 0..<6 {
                 let position = try x("topic\(index)", graph, history)
                 #expect(position < develop)
@@ -451,6 +451,28 @@ struct GraphLayoutTests {
             })
             let virtualTip = try #require(branch.tipNode.value(forKey: "x") as? Double)
             #expect((virtualTip - rehearsal) * (feature - rehearsal) < 0)
+        }
+    }
+
+    @Test("Many local topic refs do not leave permanently empty columns")
+    func manyLocalTopicsUseCompactColumns() throws {
+        var notation = "r0\nm0(r0) - m1 - m2 - m3 - m4 - m5 - m6 - m7 - m8<main>"
+        for index in 0..<24 {
+            notation += "\nfeature\(index)(m2)<topic-\(index)>"
+        }
+        try withGraph(notation, virtual: true) { graph, history in
+            var columns = Set<Double>()
+            for case let node as GINode in graph.nodes {
+                columns.insert(try #require(node.value(forKey: "x") as? Double))
+            }
+            let first = try #require(columns.min())
+            let last = try #require(columns.max())
+            #expect(last - first == Double(columns.count - 1))
+            for case let layer as GILayer in graph.layers {
+                let nodes = try #require(layer.nodes as? [GINode])
+                let positions = try nodes.map { try #require($0.value(forKey: "x") as? Double) }
+                #expect(Set(positions).count == positions.count)
+            }
         }
     }
 
