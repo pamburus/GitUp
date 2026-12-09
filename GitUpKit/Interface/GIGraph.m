@@ -603,44 +603,10 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   NSDictionary<NSNumber*, NSNumber*>* lengths = ranking.lengths;
   NSArray<GIBranch*>* rankedBranches = ranking.rankedBranches;
 
-  // Local branches are the visible trunks. Remote-only tips sharing their
-  // ancestry are side paths, not extra permanent lanes between those trunks.
-  NSMutableArray<GIBranch*>* branches = [NSMutableArray array];
-  NSMutableArray<GIBranch*>* satellites = [NSMutableArray array];
-  NSMutableSet<NSNumber*>* trunkCommits = [NSMutableSet set];
-  NSMutableDictionary<NSNumber*, GCHistoryCommit*>* satelliteAnchors = [NSMutableDictionary dictionary];
-  for (GIBranch* branch in rankedBranches) {
-    GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
-    if (tip.localBranches.count) {
-      [branches addObject:branch];
-      for (GCHistoryCommit* commit = tip; commit && ![trunkCommits containsObject:@(commit.autoIncrementID)]; commit = commit.parents.firstObject) {
-        [trunkCommits addObject:@(commit.autoIncrementID)];
-      }
-    }
-  }
-  for (GIBranch* branch in rankedBranches) {
-    if ([branches containsObject:branch]) {
-      continue;
-    }
-    GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
-    GCHistoryCommit* ancestor = tip;
-    while (ancestor && ![trunkCommits containsObject:@(ancestor.autoIncrementID)]) {
-      ancestor = ancestor.parents.firstObject;
-    }
-    if (ancestor) {
-      [satellites addObject:branch];
-      satelliteAnchors[@(tip.autoIncrementID)] = ancestor;
-    } else {
-      // A remote-only repository or unrelated history still needs a trunk.
-      [branches addObject:branch];
-      for (GCHistoryCommit* commit = tip; commit && ![trunkCommits containsObject:@(commit.autoIncrementID)]; commit = commit.parents.firstObject) {
-        [trunkCommits addObject:@(commit.autoIncrementID)];
-      }
-    }
-  }
-  [branches sortUsingComparator:^NSComparisonResult(GIBranch* a, GIBranch* b) {
-    return [@([rankedBranches indexOfObject:a]) compare:@([rankedBranches indexOfObject:b])];
-  }];
+  GICompactBranchSelection* selection = [[GICompactBranchSelection alloc] initWithRankedBranches:rankedBranches];
+  NSArray<GIBranch*>* branches = selection.trunkBranches;
+  NSArray<GIBranch*>* satellites = selection.satelliteBranches;
+  NSDictionary<NSNumber*, GCHistoryCommit*>* satelliteAnchors = selection.satelliteAnchors;
 
   // Claim first-parent ancestry from the longest trunk first. Shared ancestors
   // have one position even when several references lead to the same history.
