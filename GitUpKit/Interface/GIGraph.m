@@ -853,25 +853,9 @@
     // Temporary integrations can originate on a different trunk from the
     // branch that eventually merges them. Follow first parents to determine
     // their color, memoizing paths independently of drawing-line ownership.
-    NSMutableDictionary<NSNumber*, GIBranch*>* colorOwners = [_compactCommitBranches mutableCopy];
+    NSDictionary<NSNumber*, GIBranch*>* colorOwners = [GICompactBranchColors colorOwnersWithNodes:_nodes owningBranches:_compactCommitBranches];
     for (GINode* node in _nodes) {
-      GCHistoryCommit* ancestor = node.commit;
-      NSMutableArray<NSNumber*>* path = [[NSMutableArray alloc] init];
-      GIBranch* owner = nil;
-      while (ancestor) {
-        NSNumber* key = @(ancestor.autoIncrementID);
-        owner = colorOwners[key];
-        if (owner) {
-          break;
-        }
-        [path addObject:key];
-        ancestor = ancestor.parents.firstObject;
-      }
-      owner = owner ?: node.primaryLine.branch;
-      for (NSNumber* key in path) {
-        colorOwners[key] = owner;
-      }
-      node.color = owner.mainLine.color;
+      node.color = colorOwners[@(node.commit.autoIncrementID)].mainLine.color;
     }
     for (GILine* line in _lines) {
       if (!line.branchMainLine) {
