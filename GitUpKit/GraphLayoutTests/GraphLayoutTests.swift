@@ -15,6 +15,48 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift row relaxation preserves bend room and fixed external parents", arguments: [-1.0, 1.0], [2.0, 100.0])
+    func swiftRowRelaxationPreservesParentBounds(direction: Double, width: Double) throws {
+        let main = "r0 - a1(r0) - a2 - a3 - a4\nf0(r0) - f1 - f2 - f3\nm1(a4,f3)" + (5...20).map { $0 == 5 ? " - a5(m1)" : " - a\($0)" }.joined() + "<main>"
+        let other = "d0(r0)" + (1...30).map { " - d\($0)" }.joined() + "<other>"
+        try withGraph(main + "\n" + other, compact: false) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let first = try #require(graph.node(for: history.mockCommit(withName: "f3")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let line = try #require((graph.lines as? [GILine])?.first {
+                !$0.isBranchMainLine && ($0.nodes.first as? GINode) === source && ($0.nodes as? [GINode])?.contains(first) == true
+            })
+            let nodes = try #require(graph.nodes as? [GINode])
+            var columns: [NSNumber: NSNumber] = [:]
+            for node in nodes where !node.isDummy {
+                let commit = try #require(node.commit)
+                columns[NSNumber(value: commit.autoIncrementID)] = 0
+            }
+            let sourceCommit = try #require(source.commit)
+            let firstCommit = try #require(first.commit)
+            let rootCommit = try #require(root.commit)
+            columns[NSNumber(value: sourceCommit.autoIncrementID)] = NSNumber(value: width * direction)
+            let originalRow = first.layer.index
+            let plan = GICompactRowRelaxation(nodes: nodes, lines: [line], columns: columns)
+            let sourceRow = try #require(plan.minimumRows[NSNumber(value: sourceCommit.autoIncrementID)]).intValue
+            let movedRow = try #require(plan.minimumRows[NSNumber(value: firstCommit.autoIncrementID)]).intValue
+            #expect(plan.changed)
+            #expect(movedRow > originalRow)
+            if width < 100 { #expect(movedRow - sourceRow == 2) }
+            #expect(plan.minimumRows[NSNumber(value: rootCommit.autoIncrementID)] == NSNumber(value: root.layer.index))
+            #expect(first.layer.index == originalRow)
+            for node in nodes where !node.isDummy {
+                let commit = try #require(node.commit)
+                let row = try #require(plan.minimumRows[NSNumber(value: commit.autoIncrementID)]).intValue
+                for case let parent as GCHistoryCommit in commit.parents ?? [] {
+                    if let parentRow = plan.minimumRows[NSNumber(value: parent.autoIncrementID)] { #expect(row < parentRow.intValue) }
+                }
+            }
+            let unchanged = GICompactRowRelaxation(nodes: nodes, lines: [line], columns: columns.mapValues { _ in 0 })
+            #expect(!unchanged.changed)
+        }
+    }
+
     @Test("Swift color ownership follows first parents and preserves seeded owners")
     func swiftColorOwnershipPreservesFirstParents() throws {
         try withGraph("r0 - a1(r0) - a2 - a3\nf0(r0) - f1 - f2<topic>\nm1(a3,f2)<main>", compact: false, virtual: true) { graph, history in
