@@ -36,19 +36,6 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
   return fabs(a - b) < 0.000001;
 }
 
-static CGFloat _ConnectorOrientation(CGPoint a, CGPoint b, CGPoint c) {
-  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-}
-
-// Count proper crossings, excluding shared endpoints. Straight sections through
-// waiting nodes are coalesced, so long histories do not multiply the work.
-static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) {
-  if (MAX(a.y, b.y) < MIN(c.y, d.y) || MAX(c.y, d.y) < MIN(a.y, b.y) ||
-      MAX(a.x, b.x) < MIN(c.x, d.x) || MAX(c.x, d.x) < MIN(a.x, b.x)) return NO;
-  return _ConnectorOrientation(a, b, c) * _ConnectorOrientation(a, b, d) < -0.0001 &&
-         _ConnectorOrientation(c, d, a) * _ConnectorOrientation(c, d, b) < -0.0001;
-}
-
 @implementation GIGraph {
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
@@ -862,7 +849,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       for (NSUInteger i = 0; i < obstacleCount; ++i) {
         if (obstacles[i].line == line) continue;
         for (NSUInteger j = 0; j < 3; ++j) {
-          if (_ConnectorSegmentsCross(route[j], route[j + 1], obstacles[i].start, obstacles[i].end)) ++count;
+          if ([GICompactPathAnalysis segmentsCrossFrom:route[j] to:route[j + 1] from:obstacles[i].start to:obstacles[i].end]) ++count;
         }
       }
       CGFloat departure = fabs(x - source.x);
