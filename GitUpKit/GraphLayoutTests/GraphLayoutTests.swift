@@ -65,6 +65,39 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("An older remote marker stays beside its positioned remote path")
+    func olderRemoteMarkerFollowsActualAttachment() throws {
+        let main = "r0 - a1(r0)<older>" + (2...20).map { $0 == 3 ? " - a3<newer>" : " - a\($0)" }.joined() + "<main>"
+        let develop = "d0(r0)" + (1...12).map { " - d\($0)" }.joined() + "<develop>"
+        try withGraph(main + "\n" + develop + "\nf0(a2,d2) - f1[origin/old] - f2 - f3[origin/new]", virtual: true) { graph, history in
+            let commit = try #require(history.mockCommit(withName: "f1"))
+            let marker = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit === commit })
+            let tipX = try #require(marker.tipNode.value(forKey: "x") as? Double)
+            let pathX = try x("f1", graph, history)
+            let trunkX = try x("a20", graph, history)
+            #expect(pathX > trunkX)
+            #expect(tipX > trunkX)
+            #expect(abs(tipX - pathX) <= 2)
+        }
+    }
+
+    @Test("Multi-row remote path titles reserve half a cell on their left")
+    func remotePathTitleReservesPadding() throws {
+        let main = "r0 - a1(r0)" + (2...20).map { " - a\($0)" }.joined() + "<main>"
+        let topics = "f0(d1) - f1[origin/topic]{version}\ng0(d1) - g1[origin/other]\nh0(d1) - h1[origin/third]"
+        let develop = "d0(r0)" + (1...12).map { " - d\($0)" }.joined() + "<develop>"
+        try withGraph(main + "\n" + develop + "\n" + topics, virtual: true) { graph, history in
+            let commit = try #require(history.mockCommit(withName: "f1"))
+            let branch = try #require((graph.branches as? [GIBranch])?.first { $0.tipNode.commit === commit })
+            let tipX = try #require(branch.tipNode.value(forKey: "x") as? Double)
+            let left = (graph.branches as? [GIBranch])?.compactMap { candidate -> Double? in
+                let lane = candidate.tipNode.value(forKey: "x") as? Double
+                return lane.flatMap { $0 < tipX ? $0 : nil }
+            }.max() ?? 0
+            #expect(tipX - left >= 1.5)
+        }
+    }
+
     @Test("Many long waiting branches do not stall curve planning")
     func manyWaitingBranchesRemainResponsive() throws {
         let trunk = "r0 - a1(r0)" + (2...60).map { " - a\($0)" }.joined() + "<main>"
