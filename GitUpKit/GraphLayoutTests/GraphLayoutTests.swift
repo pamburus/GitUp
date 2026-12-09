@@ -22,6 +22,49 @@ struct GraphLayoutTests {
         return try #require(node.value(forKey: "x") as? Double)
     }
 
+    @Test("Adjacent side-branch commits borrow waiting rows without growing the graph")
+    func sideBranchCommitsUseWaitingRows() throws {
+        let main = "r0 - a1(r0) - a2 - a3 - a4\nf0(r0) - f1 - f2 - f3\nm1(a4,f3)" + (5...20).map { $0 == 5 ? " - a5(m1)" : " - a\($0)" }.joined() + "<main>"
+        let other = "d0(r0)" + (1...30).map { " - d\($0)" }.joined() + "<other>"
+        try withGraph(main + "\n" + other) { graph, history in
+            let merge = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f3")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let height = graph.size.height
+            let rootRow = root.layer.index
+            let mergeRow = merge.layer.index
+            merge.setValue(3.0, forKey: "x")
+            tip.setValue(1.0, forKey: "x")
+            _ = graph.perform(NSSelectorFromString("_relaxCompactCommitRows"))
+            let moved = try #require(graph.node(for: history.mockCommit(withName: "f3")))
+            let fixedMerge = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let fixedRoot = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            #expect(moved.layer.index >= fixedMerge.layer.index + 2)
+            #expect(fixedMerge.layer.index == mergeRow)
+            #expect(fixedRoot.layer.index == rootRow)
+            #expect(graph.size.height == height)
+            let view = GIGraphView(frame: .zero)
+            let route = try #require((graph.lines as? [GILine])?.first {
+                ($0.nodes.first as? GINode) === fixedMerge && ($0.nodes as? [GINode])?.contains { $0 === moved } == true
+            })
+            fixedMerge.setValue(102.0, forKey: "x")
+            moved.setValue(100.0, forKey: "x")
+            for case let node as GINode in route.nodes where node.isDummy { node.setValue(100.0, forKey: "x") }
+            view.graph = graph
+            let spans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let bend = try #require(spans[NSValue(nonretainedObject: route)]?.first?.rangeValue)
+            let routeNodes = try #require(route.nodes as? [GINode])
+            #expect(routeNodes[NSMaxRange(bend)].layer.index >= fixedMerge.layer.index + 2)
+
+            for case let route as GILine in graph.lines {
+                let nodes = try #require(route.nodes as? [GINode])
+                for (child, parent) in zip(nodes, nodes.dropFirst()) {
+                    #expect(child.layer.index + 1 == parent.layer.index)
+                }
+            }
+        }
+    }
+
     @Test("Many long waiting branches do not stall curve planning")
     func manyWaitingBranchesRemainResponsive() throws {
         let trunk = "r0 - a1(r0)" + (2...60).map { " - a\($0)" }.joined() + "<main>"
@@ -735,7 +778,10 @@ struct GraphLayoutTests {
             // The endpoint is vertical even if its track owns multiple older commits.
             let nodes = try #require(single.primaryLine.nodes as? [GINode])
             let index = try #require(nodes.firstIndex { $0 === single })
-            let waiting = nodes[index + 1]
+            let allSpans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let spans = try #require(allSpans[NSValue(nonretainedObject: single.primaryLine)])
+            let range = try #require(spans.first { $0.rangeValue.location == index }?.rangeValue)
+            let waiting = nodes[NSMaxRange(range)]
             let point = wideArrivalQuarterPoint(from: view.position(for: single), to: view.position(for: waiting), diagonalEnd: !waiting.isDummy)
             let sx = Double(bitmap.pixelsWide) / view.bounds.width
             let sy = Double(bitmap.pixelsHigh) / view.bounds.height
