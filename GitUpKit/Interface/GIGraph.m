@@ -461,51 +461,13 @@
 // Rebuild the dummy chains as well: hit testing and ancestor traversal rely on
 // every parent link advancing exactly one layer, even across a stretched bend.
 - (void)_relaxCompactCommitRows {
-  NSMutableDictionary<NSNumber*, NSNumber*>* rows = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSNumber*, NSNumber*>* columns = [NSMutableDictionary dictionary];
   for (GINode* node in _nodes) {
-    if (!node.dummy) rows[@(node.commit.autoIncrementID)] = @(node.layer.index);
+    if (!node.dummy) columns[@(node.commit.autoIncrementID)] = @(node.x);
   }
-  BOOL changed = NO;
-  for (GILine* line in _lines) {
-    NSArray<GINode*>* nodes = line.nodes;
-    GINode* source = nodes.firstObject;
-    if (source.dummy || source.primaryLine == line || line.branchMainLine) continue;
-    NSMutableArray<GINode*>* movable = [NSMutableArray array];
-    NSMutableSet<NSNumber*>* members = [NSMutableSet set];
-    for (NSUInteger i = 1; i < nodes.count; ++i) {
-      GINode* node = nodes[i];
-      if (node.dummy) continue;
-      if (node.primaryLine != line) break;
-      [movable addObject:node];
-      [members addObject:@(node.commit.autoIncrementID)];
-    }
-    GINode* first = movable.firstObject;
-    if (!first) continue;
-    NSInteger sourceRow = rows[@(source.commit.autoIncrementID)].integerValue;
-    NSInteger firstRow = rows[@(first.commit.autoIncrementID)].integerValue;
-    CGFloat requiredRows = ceil(fabs(first.x - source.x));
-    NSInteger shift = (NSInteger)requiredRows - (firstRow - sourceRow);
-    if (shift <= 0) continue;
-    // All external parents stay fixed. Their waiting rows bound how far the
-    // entire adjacent sequence may move without changing any relationship.
-    for (GINode* node in movable) {
-      NSInteger row = rows[@(node.commit.autoIncrementID)].integerValue;
-      for (GCHistoryCommit* parent in node.commit.parents) {
-        NSNumber* key = @(parent.autoIncrementID);
-        if (![members containsObject:key] && rows[key]) {
-          shift = MIN(shift, rows[key].integerValue - row - 1);
-        }
-      }
-    }
-    if (shift <= 0) continue;
-    for (GINode* node in movable) {
-      NSNumber* key = @(node.commit.autoIncrementID);
-      rows[key] = @(rows[key].integerValue + shift);
-    }
-    changed = YES;
-  }
-  if (!changed) return;
-  _compactMinimumRows = rows;
+  GICompactRowRelaxation* relaxation = [[GICompactRowRelaxation alloc] initWithNodes:_nodes lines:_lines columns:columns];
+  if (!relaxation.changed) return;
+  _compactMinimumRows = relaxation.minimumRows;
   memset(_mapping, 0, _history.nextAutoIncrementID * sizeof(GINode*));
   _branches = [NSMutableArray array];
   _layers = [NSMutableArray array];
