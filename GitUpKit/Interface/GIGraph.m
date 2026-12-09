@@ -795,15 +795,7 @@
   if (_options & kGIGraphOption_CompactLayout) {
     // Reference names survive ordinary commits, unlike tip SHA or line creation order.
     for (GIBranch* branch in _branches) {
-      GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
-      NSMutableArray<NSString*>* names = [NSMutableArray array];
-      for (GCReference* reference in tip.localBranches) {
-        [names addObject:reference.fullName];
-      }
-      for (GCReference* reference in tip.remoteBranches) {
-        [names addObject:reference.fullName];
-      }
-      NSUInteger index = [GICompactBranchColors colorIndexWithReferenceNames:names fallbackSHA:tip.SHA1 paletteSize:numColors];
+      NSUInteger index = [GICompactBranchColors paletteIndexFor:branch paletteSize:numColors];
       branch.mainLine.color = colors[index];
     }
     // Temporary integrations can originate on a different trunk from the
@@ -815,16 +807,8 @@
     }
     for (GILine* line in _lines) {
       if (!line.branchMainLine) {
-        line.color = line.branch.mainLine.color;
-        // The path into stable uses stable's color, while a develop spin-off
-        // and its return retain develop's color, including preparation commits.
-        for (NSUInteger i = 1; i < line.nodes.count; ++i) {
-          GINode* node = line.nodes[i];
-          if (!node.dummy) {
-            line.color = node.color;
-            break;
-          }
-        }
+        GIBranch* owner = [GICompactBranchColors connectorOwnerFor:line colorOwners:colorOwners];
+        line.color = owner.mainLine.color;
       }
     }
     return;

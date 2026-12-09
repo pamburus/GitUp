@@ -3,6 +3,25 @@ import Foundation
 /// Selects stable palette entries from reference names, independent of tip SHA.
 @objc(GICompactBranchColors)
 public final class GICompactBranchColors: NSObject {
+    @objc public static func paletteIndex(for branch: GIBranch, paletteSize: UInt) -> UInt {
+        let tip = (branch.mainLine?.nodes.first as? GINode)?.commit
+        var names: [String] = []
+        for case let reference as GCReference in (tip?.localBranches ?? []) + (tip?.remoteBranches ?? []) {
+            if let name = reference.fullName { names.append(name) }
+        }
+        return colorIndex(referenceNames: names, fallbackSHA: tip?.sha1 ?? "", paletteSize: paletteSize)
+    }
+
+    /// A connector takes the first real parent's color, skipping its source
+    /// and dummy waits. A line with no real parent retains its branch color.
+    @objc public static func connectorOwner(for line: GILine, colorOwners: [NSNumber: GIBranch]) -> GIBranch? {
+        let nodes = line.nodes as? [GINode] ?? []
+        for node in nodes.dropFirst() where !node.isDummy {
+            return node.commit.flatMap { colorOwners[NSNumber(value: $0.autoIncrementID)] }
+        }
+        return line.branch
+    }
+
     /// Follows first parents independently of drawing-line ownership, caching
     /// each traversed commit so preparation commits share their trunk's color.
     @objc public static func colorOwners(nodes: [GINode], owningBranches: [NSNumber: GIBranch]) -> [NSNumber: GIBranch] {
