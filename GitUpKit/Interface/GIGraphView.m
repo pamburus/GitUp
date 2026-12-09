@@ -1082,11 +1082,9 @@ static GICompactCurve _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
   BOOL startSplits = [objc_getAssociatedObject(nodes[span.location], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
   BOOL endSplits = [objc_getAssociatedObject(nodes[last], &_compactConnectionSidesKey) unsignedIntegerValue] == 3;
   CGFloat entrySlope = (!nodes[span.location].dummy &&
-                        (startSplits ||
-                        ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue])) ? direction : 0;
+                        ![objc_getAssociatedObject(nodes[span.location], &_compactEndpointKey) boolValue]) ? direction : 0;
   CGFloat exitSlope = (!nodes[last].dummy &&
-                       (endSplits ||
-                       ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue])) ? direction : 0;
+                       ![objc_getAssociatedObject(nodes[last], &_compactEndpointKey) boolValue]) ? direction : 0;
   // At a 45-degree lane change, diagonal handles are collinear with the
   // endpoints and collapse the curve to a straight stroke. Match adjacent
   // vertical segments so their joins remain smooth through the commit dots.
@@ -1189,8 +1187,8 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
       objc_setAssociatedObject(last, &_compactEndpointKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
   }
-  // A shared commit with connections on both sides must fan out diagonally,
-  // including when it is an endpoint of its owning branch.
+  // Interior commits with connections on both sides fan out diagonally.
+  // Branch endpoints retain their vertical, half-gap handles.
   for (GILine* line in _graph.lines) {
     for (NSUInteger i = 1; i < line.nodes.count; ++i) {
       GINode* child = line.nodes[i - 1];
