@@ -27,6 +27,9 @@ extern const char* GIDiffViewMissingNewlinePlaceholder;
 extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger deletedCount, CFIndex deletedLength, CFRange* deletedRange, const char* addedBytes, NSUInteger addedCount, CFIndex addedLength, CFRange* addedRange);  // Assumes UTF-8 buffers
 
 @interface GINode ()
+#if __GI_HAS_APPKIT__
+@property(nonatomic, strong) NSColor* color;
+#endif
 @property(nonatomic, readonly) GCHistoryCommit* alternateCommit;  // Dummy nodes only and may be nil
 @property(nonatomic) CGFloat x;
 - (instancetype)initWithLayer:(GILayer*)layer primaryLine:(GILine*)line commit:(GCHistoryCommit*)commit dummy:(BOOL)dummy alternateCommit:(GCHistoryCommit*)alternateCommit;
@@ -53,6 +56,7 @@ extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger delete
 - (instancetype)initWithIndex:(NSUInteger)index;
 - (void)addNode:(GINode*)node;
 - (void)addLine:(GILine*)line;
+- (void)sortNodesByPosition;
 @end
 
 #if __GI_HAS_APPKIT__

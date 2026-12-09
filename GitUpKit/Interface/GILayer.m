@@ -57,6 +57,12 @@
   CFArrayAppendValue(_lines, (const void*)line);
 }
 
+- (void)sortNodesByPosition {
+  [(NSMutableArray*)_nodes sortUsingComparator:^NSComparisonResult(GINode* first, GINode* second) {
+    return [@(first.x) compare:@(second.x)];
+  }];
+}
+
 - (NSString*)description {
   return [NSString stringWithFormat:@"[%@] Index=%lu Y=%g Nodes=%lu Lines=%lu", self.class, (unsigned long)_index, _y, (unsigned long)self.nodes.count, (unsigned long)self.lines.count];
 }

@@ -583,7 +583,7 @@ static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y) 
   NSUInteger parentCount = node.commit.parents.count;
   BOOL terminatesVirtualTip = node.primaryLine.virtual && (node == _FirstRealNode(node.primaryLine));
   if ((childrenCount > 1) || (parentCount > 1) || terminatesVirtualTip) {
-    CGColorRef color = onBranchMainLine ? node.primaryLine.color.CGColor : [[NSColor darkGrayColor] CGColor];
+    CGColorRef color = onBranchMainLine ? node.color.CGColor : [[NSColor darkGrayColor] CGColor];
     CGFloat diameter = onBranchMainLine ? kMainLineNodeLargeDiameter : kSubNodeDiameter;
     diameter -= 1;  // TODO: Why is this needed?
     CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
@@ -594,7 +594,7 @@ static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y) 
     CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
     CGContextFillEllipseInRect(context, CGRectMake(x - kMainLineNodeSmallDiameter / 2, y - kMainLineNodeSmallDiameter / 2, kMainLineNodeSmallDiameter, kMainLineNodeSmallDiameter));
   } else {
-    CGContextSetFillColorWithColor(context, node.primaryLine.color.CGColor);
+    CGContextSetFillColorWithColor(context, node.color.CGColor);
     CGContextFillEllipseInRect(context, CGRectMake(x - kSubNodeDiameter / 2, y - kSubNodeDiameter / 2, kSubNodeDiameter, kSubNodeDiameter));
   }
 }
@@ -602,7 +602,7 @@ static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y) 
 static void _DrawTipNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y) {
   BOOL onBranchMainLine = node.primaryLine.branchMainLine;
   XLOG_DEBUG_CHECK(onBranchMainLine);
-  CGColorRef color = onBranchMainLine ? node.primaryLine.color.CGColor : [[NSColor darkGrayColor] CGColor];
+  CGColorRef color = onBranchMainLine ? node.color.CGColor : [[NSColor darkGrayColor] CGColor];
   CGFloat diameter = onBranchMainLine ? kMainLineNodeLargeDiameter : kSubNodeDiameter;
   if (node.dummy) {
     diameter -= 4;
@@ -620,7 +620,7 @@ static void _DrawTipNode(GINode* node, CGContextRef context, CGFloat x, CGFloat 
 
 static void _DrawRootNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y) {
   BOOL onBranchMainLine = node.primaryLine.branchMainLine;
-  CGColorRef color = onBranchMainLine ? node.primaryLine.color.CGColor : [[NSColor darkGrayColor] CGColor];
+  CGColorRef color = onBranchMainLine ? node.color.CGColor : [[NSColor darkGrayColor] CGColor];
   CGFloat diameter = onBranchMainLine ? kMainLineNodeLargeDiameter : kSubNodeDiameter;
   diameter -= 1;  // TODO: Why is this needed?
   CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
@@ -740,6 +740,10 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
 }
 
 - (void)drawLine:(GILine*)line inContext:(CGContextRef)context clampedToRect:(CGRect)dirtyRect {
+  if (_graph.options & kGIGraphOption_CompactLayout) {
+    [self _drawCompactLine:line inContext:context clampedToRect:dirtyRect];
+    return;
+  }
   CGFloat offset = _graph.size.height;
   NSArray* nodes = line.nodes;
   NSUInteger count = nodes.count;
@@ -1031,6 +1035,52 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
     data = [[NSData alloc] initWithBytesNoCopy:pointList length:(pointCount * sizeof(CGPoint)) freeWhenDone:YES];
     objc_setAssociatedObject(line, _associatedObjectDataKey, data, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [data release];
+  }
+}
+
+- (void)_drawCompactLine:(GILine*)line inContext:(CGContextRef)context clampedToRect:(CGRect)dirtyRect {
+  NSArray* nodes = line.nodes;
+  GINode* firstReal = _FirstRealNode(line);
+  GINode* first = nodes.firstObject;
+  GINode* incoming = nil;
+  if (line.childLine) {
+    for (NSUInteger i = 1; i < nodes.count; ++i) {
+      GINode* node = nodes[i];
+      if (!node.dummy) {
+        incoming = node;
+        break;
+      }
+    }
+  }
+  BOOL merge = incoming && first.commit.parents.count > 1 &&
+               ![first.commit.parents.firstObject isEqualToCommit:incoming.commit];
+  BOOL prefix = YES;
+  BOOL mergePrefix = merge;
+  for (NSUInteger i = 1; i < nodes.count; ++i) {
+    GINode* child = nodes[i - 1];
+    GINode* parent = nodes[i];
+    if (child == firstReal) {
+      prefix = NO;
+    }
+    if (incoming && (child.layer.index >= incoming.layer.index)) {
+      mergePrefix = NO;
+    }
+    CGPoint start = [self positionForNode:child];
+    CGPoint end = [self positionForNode:parent];
+    CGRect bounds = CGRectInset(CGRectMake(MIN(start.x, end.x), MIN(start.y, end.y),
+                                          fabs(start.x - end.x), fabs(start.y - end.y)), -kMainLineWidth, -kMainLineWidth);
+    if (!CGRectIntersectsRect(bounds, dirtyRect)) {
+      continue;
+    }
+    BOOL dashed = (line.virtual && prefix) || mergePrefix;
+    CGFloat bend = (start.y - end.y) / 2;
+    CGContextBeginPath(context);
+    CGContextMoveToPoint(context, start.x, start.y);
+    CGContextAddCurveToPoint(context, start.x, start.y - bend, end.x, end.y + bend, end.x, end.y);
+    _StrokeLinePath(line, context, NULL, line.branchMainLine && !dashed ? kMainLineWidth : kSubLineWidth, dashed);
+    if (parent == incoming) {
+      mergePrefix = NO;
+    }
   }
 }
 
@@ -1809,7 +1859,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
         CGContextSetRGBFillColor(context, 1.0, 0.0, 0.0, 0.666);
         CGContextFillRect(context, HEAD_BOUNDS(x, y));
 #endif
-        _DrawHead(context, x, y, !_graph.history.HEADBranch, headNode.primaryLine.color.CGColor, tagAttributes);
+        _DrawHead(context, x, y, !_graph.history.HEADBranch, headNode.color.CGColor, tagAttributes);
       }
     }
   }
@@ -1822,7 +1872,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
       GINode* node = branch.tipNode;
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
-      _DrawBranchTitle(context, x, y, &previousBranchCorner, branch, node.primaryLine.color, graphOptions);
+      _DrawBranchTitle(context, x, y, &previousBranchCorner, branch, node.color, graphOptions);
     }
   }
 

@@ -1,0 +1,268 @@
+import Foundation
+import Testing
+import GitUpKit
+
+@MainActor
+@Suite("Compact graph layout", .serialized)
+struct GraphLayoutTests {
+    private func withGraph(_ notation: String, compact: Bool = true, _ check: (GIGraph, GCHistory) throws -> Void) throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        let repository = try GCRepository(newLocalRepository: path, bare: true)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        _ = try repository.createMockCommitHierarchy(fromNotation: notation, force: true)
+        let history = try repository.loadHistory(using: .none)
+        let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: compact ? 32 : 0)))
+        try check(graph, history)
+    }
+
+    private func x(_ name: String, _ graph: GIGraph, _ history: GCHistory) throws -> Double {
+        let commit = try #require(history.mockCommit(withName: name))
+        let node = try #require(graph.node(for: commit))
+        return try #require(node.value(forKey: "x") as? Double)
+    }
+
+    @Test("Longest first-parent history is leftmost")
+    func longestHistoryIsLeftmost() throws {
+        try withGraph("r0 - s1(r0) - s2 - s3 - s4<stable>\nd0(r0) - d1<develop>") { graph, history in
+            let left = try x("s4", graph, history)
+            let right = try x("d1", graph, history)
+            let ancestor = try x("s1", graph, history)
+            #expect(left < right)
+            #expect(ancestor == left)
+        }
+    }
+
+    @Test("Repeated integrations reuse an inner lane including preparation")
+    func integrationsStayBetweenTrunks() throws {
+        let notation = """
+        r0 - s1(r0) - s2 - s3 - s4 - s5 - s6 - s7 - s8<stable>
+        d0(r0)
+        m1(d0,s1)
+        d1(d0,m1)
+        c1(d1)
+        m2(c1,s2)
+        d2(d1,m2)
+        m3(d2,s3)
+        d3(d2,m3)<develop>
+        """
+        try withGraph(notation) { graph, history in
+            let left = try x("s8", graph, history)
+            let right = try x("d3", graph, history)
+            for name in ["m1", "m2", "m3", "c1"] {
+                let position = try x(name, graph, history)
+                #expect(position > left)
+                #expect(position < right)
+            }
+            let first = try x("m1", graph, history)
+            let third = try x("m3", graph, history)
+            #expect(first == third)
+            let preparation = try x("c1", graph, history)
+            let integration = try x("m2", graph, history)
+            #expect(preparation == integration)
+            for name in ["d0", "d1", "d2", "d3"] {
+                let position = try x(name, graph, history)
+                #expect(position == right)
+            }
+        }
+    }
+
+    @Test("Opt-in preserves topology and prevents overlapping nodes")
+    func topologyAndCollisions() throws {
+        try withGraph("r0 - a1(r0) - a2<alpha>\nb0(r0) - b1<beta>\nm0(a2,b1)<merged>") { graph, history in
+            for case let layer as GILayer in graph.layers {
+                let layerNodes = try #require(layer.nodes as? [GINode])
+                let positions = try layerNodes.map { value in
+                    let node = try #require(value as? GINode)
+                    return try #require(node.value(forKey: "x") as? Double)
+                }
+                #expect(Set(positions).count == positions.count)
+            }
+            for case let commit as GCHistoryCommit in history.allCommits {
+                let node = try #require(graph.node(for: commit))
+                #expect(!node.isDummy)
+                #expect(node.parentCount == commit.parents.count)
+            }
+        }
+    }
+    @Test("A stable spin-off stays one cell to its left")
+    func spinOffLeftOfStable() throws {
+        let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<left>\nb0(r0) - b1 - b2<right>\nf0(a4) - f1\na9(a8,f1)<left>"
+        try withGraph(notation) { graph, history in
+            let feature = try x("f1", graph, history)
+            let source = try x("a9", graph, history)
+            #expect(feature == source - 1)
+        }
+    }
+
+    @Test("A develop spin-off can use a free inner cell")
+    func spinOffBetweenTrunks() throws {
+        let notation = "r0 - s1(r0) - s2 - s3 - s4 - s5 - s6 - s7 - s8<stable>\nd0(r0) - d1\nf0(d0) - f1\nd2(d1,f1)<develop>"
+        try withGraph(notation) { graph, history in
+            let feature = try x("f1", graph, history)
+            let stable = try x("s8", graph, history)
+            let develop = try x("d2", graph, history)
+            #expect(feature == develop - 1)
+            #expect(feature > stable)
+        }
+    }
+
+    @Test("A spin-off avoids crossing an overlapping integration")
+    func spinOffAvoidsIntegration() throws {
+        let notation = "r0 - s1(r0) - s2 - s3 - s4 - s5 - s6 - s7 - s8<stable>\nd0(r0)\nf0(d0) - f1\nm1(d0,s2)\nd1(d0,m1)\nd2(d1,f1)<develop>"
+        try withGraph(notation) { graph, history in
+            let feature = try x("f1", graph, history)
+            let develop = try x("d2", graph, history)
+            let merge = try x("m1", graph, history)
+            #expect(feature == develop + 1)
+            #expect(merge < develop)
+        }
+    }
+
+    @Test("Ordinary commits preserve existing lanes and colors")
+    func newCommitStability() throws {
+        let base = "r0 - s1(r0) - s2 - s3 - s4 - s5 - s6 - s7 - s8<stable>\nd0(r0) - d1<develop>"
+        var before: [String: Double] = [:]
+        var colors: [String: NSObject] = [:]
+        try withGraph(base) { graph, history in
+            for name in ["s8", "s1", "d1", "d0"] {
+                before[name] = try x(name, graph, history)
+                let commit = try #require(history.mockCommit(withName: name))
+                let node = try #require(graph.node(for: commit))
+                colors[name] = try #require(node.value(forKey: "color") as? NSObject)
+            }
+        }
+        try withGraph(base + "\nd2(d1)<develop>") { graph, history in
+            for (name, position) in before {
+                let after = try x(name, graph, history)
+                #expect(after == position)
+                let commit = try #require(history.mockCommit(withName: name))
+                let node = try #require(graph.node(for: commit))
+                let color = try #require(node.value(forKey: "color") as? NSObject)
+                #expect(color == colors[name])
+            }
+        }
+    }
+
+    @Test("Virtual tips, unrelated roots and octopus merges have unique positions")
+    func complexTopology() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        let repository = try GCRepository(newLocalRepository: path, bare: true)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        _ = try repository.createMockCommitHierarchy(fromNotation: "a0 - a1<old> - a2<alpha>\nb0 - b1<beta>\nc0(a0) - c1<feature>\nm0(a2,b1,c1)<merged>", force: true)
+        let history = try repository.loadHistory(using: .none)
+        let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: 33)))
+        for case let layer as GILayer in graph.layers {
+            let nodes = try #require(layer.nodes as? [GINode])
+            let positions = try nodes.map { try #require($0.value(forKey: "x") as? Double) }
+            #expect(Set(positions).count == positions.count)
+        }
+    }
+
+    @Test("Overlapping integrations expand the corridor rather than escape it")
+    func overlappingIntegrations() throws {
+        let notation = "r0 - s1(r0) - s2 - s3 - s4 - s5 - s6 - s7 - s8<stable>\nd0(r0)\nm1(d0,s1)\nm2(d0,s2)\nm3(d0,s3)\nm4(d0,s4)\nd1(d0,m1,m2,m3,m4)<develop>"
+        try withGraph(notation) { graph, history in
+            let left = try x("s8", graph, history)
+            let right = try x("d1", graph, history)
+            var positions: Set<Double> = []
+            for name in ["m1", "m2", "m3", "m4"] {
+                let position = try x(name, graph, history)
+                #expect(position > left && position < right)
+                positions.insert(position)
+            }
+            #expect(positions.count == 4)
+        }
+    }
+
+    @Test("Compact layout is opt-in")
+    func legacyLayoutRemainsDefault() throws {
+        try withGraph("r0 - s1(r0) - s2 - s3 - s4<stable>\nd0(r0) - d1<develop>", compact: false) { graph, history in
+            let short = try x("d1", graph, history)
+            let long = try x("s4", graph, history)
+            #expect(short == 0)
+            #expect(long == 3)
+        }
+    }
+
+    @Test("Crowded corridors allocate many simultaneous integrations")
+    func manyConcurrentIntegrations() throws {
+        var notation = "r0 - s1(r0)"
+        for i in 2...50 { notation += " - s\(i)" }
+        notation += "<stable>\nd0(r0)\n"
+        for i in 1...32 { notation += "m\(i)(d0,s\(i))\n" }
+        notation += "d1(d0," + (1...32).map { "m\($0)" }.joined(separator: ",") + ")<develop>"
+        try withGraph(notation) { graph, history in
+            let right = try x("d1", graph, history)
+            let positions = try (1...32).map { try x("m\($0)", graph, history) }
+            #expect(Set(positions).count == 32)
+            #expect(positions.allSatisfy { $0 > 0 && $0 < right })
+        }
+    }
+
+    @Test("Integration nodes retain develop color and stable connections retain stable color")
+    func integrationColorsFollowTheirPaths() throws {
+        let notation = "r0 - s1(r0) - s2 - s3 - s4 - s5<stable>\nd0(r0)\nc0(d0)\nm0(c0,s1)\nd1(d0,m0)<develop>"
+        try withGraph(notation) { graph, history in
+            func color(_ name: String) throws -> NSObject {
+                let commit = try #require(history.mockCommit(withName: name))
+                let node = try #require(graph.node(for: commit))
+                return try #require(node.value(forKey: "color") as? NSObject)
+            }
+            let develop = try color("d1")
+            let stable = try color("s5")
+            let integration = try color("m0")
+            let preparation = try color("c0")
+            #expect(integration == develop)
+            #expect(preparation == develop)
+            let stableCommit = try #require(history.mockCommit(withName: "s1"))
+            let mergeCommit = try #require(history.mockCommit(withName: "m0"))
+            let merge = try #require(graph.node(for: mergeCommit))
+            let connector = try #require((graph.lines as? [GILine])?.first { line in
+                guard let first = line.nodes?.first as? GINode, let last = line.nodes?.last as? GINode else { return false }
+                return first === merge && (line.nodes as? [GINode])?.contains(where: { !$0.isDummy && $0.commit === stableCommit }) == true
+            })
+            let connectorColor = try #require(connector.value(forKey: "color") as? NSObject)
+            #expect(connectorColor == stable)
+        }
+    }
+
+    @Test("A stable-derived integration retains stable color when merged into develop")
+    func stableDerivedIntegrationColor() throws {
+        let notation = "r0 - s1(r0) - s2 - s3 - s4 - s5<stable>\nd0(r0) - d1\nf0(s1,d0)\nf1(f0)\nd2(d1,f1)<develop>"
+        try withGraph(notation) { graph, history in
+            func color(_ name: String) throws -> NSObject {
+                let commit = try #require(history.mockCommit(withName: name))
+                let node = try #require(graph.node(for: commit))
+                return try #require(node.value(forKey: "color") as? NSObject)
+            }
+            let stable = try color("s5")
+            for name in ["f0", "f1"] {
+                let actual = try color(name)
+                #expect(actual == stable)
+            }
+        }
+    }
+
+    @Test("Every merge stays above all parents")
+    func mergeTimelineOrder() throws {
+        try withGraph("r0 - a1(r0) - a2<alpha>\nb0(r0) - b1<beta>\nc0(r0) - c1<gamma>\nm0(a2,b1,c1)<merged>") { graph, history in
+            for case let commit as GCHistoryCommit in history.allCommits {
+                let child = try #require(graph.node(for: commit))
+                for case let parentCommit as GCHistoryCommit in commit.parents {
+                    let parent = try #require(graph.node(for: parentCommit))
+                    #expect(child.layer.index < parent.layer.index)
+                }
+            }
+        }
+    }
+
+    @Test("Multiple concurrent spin-offs terminate with distinct positions")
+    func concurrentSpinOffs() throws {
+        let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<stable>\nd0(r0) - d1<develop>\nf0(a3) - f1\ng0(a3) - g1\nh0(a3) - h1\na9(a8,f1,g1,h1)<stable>"
+        try withGraph(notation) { graph, history in
+            let features = try ["f1", "g1", "h1"].map { try x($0, graph, history) }
+            #expect(Set(features).count == 3)
+        }
+    }
+
+}

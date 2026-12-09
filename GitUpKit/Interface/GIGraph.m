@@ -31,6 +31,7 @@
   NSMutableArray* _lines;
   NSMutableArray* _nodes;
   NSMutableArray* _nodesWithReferences;
+  NSDictionary<NSNumber*, GIBranch*>* _compactCommitBranches;
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options {
@@ -451,6 +452,10 @@
 }
 
 - (void)_computeNodePositions {
+  if (_options & kGIGraphOption_CompactLayout) {
+    [self _computeCompactNodePositions];
+    return;
+  }
   CGFloat maxX = 0.0;
   for (CFIndex i = 0, count = self.layers.count; i < count; ++i) {
     GILayer* layer = self.layers[i];
@@ -479,11 +484,342 @@
   _size = CGSizeMake(maxX, self.layers.count - 1);
 }
 
+// First-parent length describes continuity, rather than the size of merged history.
+// Memoize it iteratively so large repositories don't require recursive walks.
+- (void)_computeCompactNodePositions {
+  NSUInteger spacing = 4;
+  while (1) {
+    @autoreleasepool {
+      if ([self _computeCompactNodePositionsWithSpacing:spacing]) {
+        return;
+      }
+    }
+    // Release temporary ancestry and occupancy tables before retrying. Doubling
+    // bounds the number of complete passes for crowded integration corridors.
+    spacing *= 2;
+  }
+}
+
+- (BOOL)_computeCompactNodePositionsWithSpacing:(NSUInteger)spacing {
+  if (!_layers.count) {
+    _size = CGSizeZero;
+    return YES;
+  }
+  NSMutableDictionary<NSNumber*, NSNumber*>* lengths = [NSMutableDictionary dictionary];
+  for (GIBranch* branch in _branches) {
+    GCHistoryCommit* commit = [(GINode*)branch.mainLine.nodes.firstObject commit];
+    NSMutableArray<GCHistoryCommit*>* path = [NSMutableArray array];
+    while (commit && !lengths[@(commit.autoIncrementID)]) {
+      [path addObject:commit];
+      commit = commit.parents.firstObject;
+    }
+    NSUInteger length = commit ? [lengths[@(commit.autoIncrementID)] unsignedIntegerValue] : 0;
+    for (GCHistoryCommit* ancestor in path.reverseObjectEnumerator) {
+      lengths[@(ancestor.autoIncrementID)] = @(++length);
+    }
+  }
+  NSString* (^identity)(GIBranch*) = ^NSString*(GIBranch* branch) {
+    GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
+    NSMutableArray<NSString*>* names = [NSMutableArray array];
+    for (GCReference* reference in tip.localBranches) {
+      [names addObject:reference.fullName];
+    }
+    for (GCReference* reference in tip.remoteBranches) {
+      [names addObject:reference.fullName];
+    }
+    return [names sortedArrayUsingSelector:@selector(compare:)].firstObject ?: tip.SHA1;
+  };
+  NSArray<GIBranch*>* branches = [_branches sortedArrayUsingComparator:^NSComparisonResult(GIBranch* first, GIBranch* second) {
+    GCHistoryCommit* a = [(GINode*)first.mainLine.nodes.firstObject commit];
+    GCHistoryCommit* b = [(GINode*)second.mainLine.nodes.firstObject commit];
+    NSComparisonResult result = [lengths[@(b.autoIncrementID)] compare:lengths[@(a.autoIncrementID)]];
+    return result == NSOrderedSame ? [identity(first) compare:identity(second)] : result;
+  }];
+
+  // Claim first-parent ancestry from the longest trunk first. Shared ancestors
+  // have one position even when several references lead to the same history.
+  NSMutableDictionary<NSNumber*, NSNumber*>* owners = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSNumber*, GIBranch*>* owningBranches = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* occupied = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSNumber*, NSMutableIndexSet*>* crossings = [NSMutableDictionary dictionary];
+  NSUInteger trunk = 0;
+  for (GIBranch* branch in branches) {
+    // Reserve one cell to the left for a short spin-off without moving trunks.
+    CGFloat lane = 1 + trunk++ * spacing;
+    branch.mainLine.x = lane;
+    GCHistoryCommit* commit = [(GINode*)branch.mainLine.nodes.firstObject commit];
+    while (commit && !owners[@(commit.autoIncrementID)]) {
+      owners[@(commit.autoIncrementID)] = @(lane);
+      owningBranches[@(commit.autoIncrementID)] = branch;
+      commit = commit.parents.firstObject;
+    }
+  }
+  void (^reserve)(CGFloat, NSUInteger) = ^(CGFloat lane, NSUInteger layer) {
+    NSNumber* key = @(lane);
+    NSMutableIndexSet* rows = occupied[key];
+    if (!rows) {
+      rows = [NSMutableIndexSet indexSet];
+      occupied[key] = rows;
+    }
+    [rows addIndex:layer];
+  };
+  for (GINode* node in _nodes) {
+    NSNumber* owner = owners[@(node.commit.autoIncrementID)];
+    if (!node.dummy && owner) {
+      node.x = owner.doubleValue;
+      reserve(node.x, node.layer.index);
+    }
+  }
+
+  // Allocate a whole path at once. Reuse a lane when its previous path ends,
+  // instead of pushing that lane and every following path farther right.
+  NSMutableArray<GILine*>* lines = [NSMutableArray array];
+  for (GIBranch* branch in branches) {
+    [lines addObject:branch.mainLine];
+  }
+  NSMutableArray<GILine*>* integrations = [NSMutableArray array];
+  NSMutableArray<GILine*>* features = [NSMutableArray array];
+  NSMutableArray<GILine*>* continuations = [NSMutableArray array];
+  for (GILine* line in _lines) {
+    if (!line.branchMainLine) {
+      GINode* child = line.nodes.firstObject;
+      NSNumber* source = owners[@(child.commit.autoIncrementID)];
+      if (!source) {
+        [continuations addObject:line];
+        continue;
+      }
+      BOOL integration = NO;
+      for (GINode* node in line.nodes) {
+        if ((node.primaryLine == line) && !node.dummy) {
+          for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
+            GCHistoryCommit* parent = node.commit.parents[i];
+            NSNumber* owner = owners[@(parent.autoIncrementID)];
+            if (owner && ![owner isEqualToNumber:source]) {
+              integration = YES;
+            }
+          }
+        }
+      }
+      [(integration ? integrations : features) addObject:line];
+    }
+  }
+  // Establish merge corridors before fitting optional spin-offs beside them.
+  [lines addObjectsFromArray:integrations];
+  [lines addObjectsFromArray:features];
+  [lines addObjectsFromArray:continuations];
+  for (GILine* line in lines) {
+    NSMutableArray<GINode*>* path = [NSMutableArray array];
+    NSUInteger start = NSNotFound;
+    NSUInteger end = 0;
+    for (GINode* node in line.nodes) {
+      if ((node.primaryLine == line) && (node.dummy || !owners[@(node.commit.autoIncrementID)])) {
+        [path addObject:node];
+        start = MIN(start, node.layer.index);
+        end = MAX(end, node.layer.index);
+      }
+    }
+    if (!path.count) {
+      continue;
+    }
+    CGFloat preferred = line.x;
+    CGFloat lower = 0;
+    CGFloat upper = CGFLOAT_MAX;
+    BOOL spinOff = NO;
+    CGFloat sourceLane = 0;
+    if (!line.branchMainLine) {
+      GINode* child = line.nodes.firstObject;
+      NSNumber* sourceOwner = owners[@(child.commit.autoIncrementID)];
+      CGFloat source = sourceOwner ? sourceOwner.doubleValue : child.primaryLine.x;
+      sourceLane = source;
+      preferred = source + 1;
+      NSNumber* incoming = nil;
+      // Preparation commits stay with the integration path that contains them.
+      for (GINode* node in path) {
+        if (!node.dummy && node.commit.parents.count > 1) {
+          for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
+            GCHistoryCommit* parent = node.commit.parents[i];
+            NSNumber* owner = owners[@(parent.autoIncrementID)];
+            if (owner && owner.doubleValue != source) {
+              incoming = owner;
+              break;
+            }
+          }
+        }
+        if (incoming) {
+          break;
+        }
+      }
+      if (incoming) {
+        preferred = (source + incoming.doubleValue) / 2;
+        preferred = floor(preferred);
+        lower = MIN(source, incoming.doubleValue) + 1;
+        upper = MAX(source, incoming.doubleValue) - 1;
+      } else if (!sourceOwner) {
+        // A connector continuing an integration path is not an independent feature.
+        preferred = source + 1;
+        lower = 0;
+      } else {
+        spinOff = YES;
+        // Search left and right at equal distance from the owning trunk.
+        preferred = source;
+      }
+    }
+    CGFloat lane = preferred;
+    NSRange range = NSMakeRange(start, end - start + 1);
+    if (spinOff) {
+      GINode* first = line.nodes.firstObject;
+      GINode* last = line.nodes.lastObject;
+      range = NSMakeRange(first.layer.index, last.layer.index - first.layer.index + 1);
+    }
+    NSUInteger searchLimit = 2 * (occupied.count + trunk * spacing + 2);
+    for (NSUInteger distance = 0;; ++distance) {
+      if ((upper < CGFLOAT_MAX) && (distance > 2 * spacing * trunk)) {
+        // More concurrent integrations need more room between trunks, not a
+        // staircase spilling into outer feature lanes. This retry is bounded
+        // by the maximum number of simultaneously active paths.
+        return NO;
+      }
+      // Dense multi-way forks may need nested routes. Try strictly disjoint
+      // routes first, then the nearest free track; never search indefinitely.
+      BOOL nested = spinOff && (distance >= searchLimit);
+      NSUInteger searchDistance = nested ? distance - searchLimit : distance;
+      CGFloat candidate = spinOff ? sourceLane + (CGFloat)(searchDistance / 2 + 1) * (searchDistance % 2 ? 1 : -1)
+                                 : preferred + (CGFloat)((distance + 1) / 2) * (distance % 2 ? 1 : -1);
+      if ((candidate < lower) || (candidate > upper)) {
+        continue;
+      }
+      NSMutableIndexSet* rows = occupied[@(candidate)];
+      BOOL intersects = rows && [rows intersectsIndexesInRange:range];
+      if (spinOff && !nested) {
+        intersects |= [crossings[@(candidate)] intersectsIndexesInRange:range];
+        // A detour must not cross an intervening trunk or another temporary path.
+        for (CGFloat between = MIN(sourceLane, candidate) + 1; between < MAX(sourceLane, candidate); ++between) {
+          BOOL permanent = (between >= 1) && (fmod(between - 1, spacing) == 0) && (between < 1 + trunk * spacing);
+          if (permanent || [occupied[@(between)] intersectsIndexesInRange:range]) {
+            intersects = YES;
+            break;
+          }
+        }
+      }
+      if (line.branchMainLine) {
+        // A main line's dummy waits can be interspersed with its own real
+        // commits. Those commits already reserve this lane, not a competing path.
+        intersects = NO;
+        for (GINode* node in path) {
+          if ([rows containsIndex:node.layer.index]) {
+            intersects = YES;
+            break;
+          }
+        }
+      }
+      // Trunk lanes remain reserved even where they have no node on this row.
+      BOOL trunkLane = !line.branchMainLine && (candidate >= 1) && (fmod(candidate - 1, spacing) == 0) && (candidate < 1 + trunk * spacing);
+      if (!trunkLane && !intersects) {
+        lane = candidate;
+        break;
+      }
+    }
+    line.x = lane;
+    for (GINode* node in path) {
+      node.x = lane;
+      reserve(lane, node.layer.index);
+    }
+    if (!line.branchMainLine) {
+      [occupied[@(lane)] addIndexesInRange:range];
+    }
+    for (NSUInteger i = 1; i < line.nodes.count; ++i) {
+      GINode* child = line.nodes[i - 1];
+      GINode* parent = line.nodes[i];
+      for (CGFloat crossed = floor(MIN(child.x, parent.x)) + 1; crossed < MAX(child.x, parent.x); ++crossed) {
+        NSMutableIndexSet* rows = crossings[@(crossed)];
+        if (!rows) {
+          rows = [NSMutableIndexSet indexSet];
+          crossings[@(crossed)] = rows;
+        }
+        [rows addIndexesInRange:NSMakeRange(child.layer.index, parent.layer.index - child.layer.index + 1)];
+      }
+    }
+  }
+  CGFloat maxX = 0;
+  for (GILayer* layer in _layers) {
+    layer.y = layer.index;
+    [layer sortNodesByPosition];
+    for (GINode* node in layer.nodes) {
+      maxX = MAX(maxX, node.x);
+    }
+  }
+  _size = CGSizeMake(maxX, _layers.count - 1);
+  _compactCommitBranches = [owningBranches copy];
+  // Title rendering, like hit testing, expects left-to-right order.
+  [_branches sortUsingComparator:^NSComparisonResult(GIBranch* first, GIBranch* second) {
+    return [@(first.tipNode.x) compare:@(second.tipNode.x)];
+  }];
+  return YES;
+}
+
 #if __GI_HAS_APPKIT__
 
 - (void)_computeNodeAndLineColors {
   NSArray* colors = [NSColor.gitUpGraphAlternatingBranchColors copy];
   NSUInteger numColors = colors.count;
+
+  if (_options & kGIGraphOption_CompactLayout) {
+    // Reference names survive ordinary commits, unlike tip SHA or line creation order.
+    for (GIBranch* branch in _branches) {
+      GCHistoryCommit* tip = [(GINode*)branch.mainLine.nodes.firstObject commit];
+      NSMutableArray<NSString*>* names = [NSMutableArray array];
+      for (GCReference* reference in tip.localBranches) {
+        [names addObject:reference.fullName];
+      }
+      for (GCReference* reference in tip.remoteBranches) {
+        [names addObject:reference.fullName];
+      }
+      NSString* name = [names sortedArrayUsingSelector:@selector(compare:)].firstObject ?: tip.SHA1;
+      NSUInteger hash = 0;
+      for (NSUInteger i = 0; i < name.length; ++i) {
+        hash = hash * 33 + [name characterAtIndex:i];
+      }
+      branch.mainLine.color = colors[hash % numColors];
+    }
+    // Temporary integrations can originate on a different trunk from the
+    // branch that eventually merges them. Follow first parents to determine
+    // their color, memoizing paths independently of drawing-line ownership.
+    NSMutableDictionary<NSNumber*, GIBranch*>* colorOwners = [_compactCommitBranches mutableCopy];
+    for (GINode* node in _nodes) {
+      GCHistoryCommit* ancestor = node.commit;
+      NSMutableArray<NSNumber*>* path = [[NSMutableArray alloc] init];
+      GIBranch* owner = nil;
+      while (ancestor) {
+        NSNumber* key = @(ancestor.autoIncrementID);
+        owner = colorOwners[key];
+        if (owner) {
+          break;
+        }
+        [path addObject:key];
+        ancestor = ancestor.parents.firstObject;
+      }
+      owner = owner ?: node.primaryLine.branch;
+      for (NSNumber* key in path) {
+        colorOwners[key] = owner;
+      }
+      node.color = owner.mainLine.color;
+    }
+    for (GILine* line in _lines) {
+      if (!line.branchMainLine) {
+        line.color = line.branch.mainLine.color;
+        // The path into stable uses stable's color, while a develop spin-off
+        // and its return retain develop's color, including preparation commits.
+        for (NSUInteger i = 1; i < line.nodes.count; ++i) {
+          GINode* node = line.nodes[i];
+          if (!node.dummy) {
+            line.color = node.color;
+            break;
+          }
+        }
+      }
+    }
+    return;
+  }
 
 #if __COLORIZE_BRANCHES__
   CFMutableDictionaryRef dictionary = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, NULL, NULL);
