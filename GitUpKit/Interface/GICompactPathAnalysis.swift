@@ -5,14 +5,13 @@ import Foundation
 public final class GICompactPathAnalysis: NSObject {
     /// Drawing-line ownership can differ from real-commit ownership. Keep
     /// each owned dummy wait on the lane of the preceding real commit.
-    @objc public static func trunkWaitLanes(in line: GILine, columns: [NSNumber], initialLane: CGFloat) -> [NSNumber: NSNumber] {
+    @objc public static func trunkWaitLanes(in line: GILine, initialLane: CGFloat) -> [NSNumber: NSNumber] {
         let nodes = line.nodes as? [GINode] ?? []
-        precondition(nodes.count == columns.count)
         var lane = NSNumber(value: Double(initialLane))
         var waits: [NSNumber: NSNumber] = [:]
         for (index, node) in nodes.enumerated() {
             if !node.isDummy {
-                lane = columns[index]
+                lane = NSNumber(value: Double(node.x))
             } else if node.primaryLine === line {
                 waits[NSNumber(value: index)] = lane
             }
@@ -278,9 +277,8 @@ public final class GICompactPathPlacement: NSObject {
     /// Node indices mapped to the lane of their preceding real commit.
     @objc public let sharedWaitLanes: [NSNumber: NSNumber]
 
-    @objc public init(line: GILine, owners: [NSNumber: NSNumber], satellite: Bool, attachment: GINode?, columns: [NSNumber]) {
+    @objc public init(line: GILine, owners: [NSNumber: NSNumber], satellite: Bool, attachment: GINode?) {
         let nodes = line.nodes as? [GINode] ?? []
-        precondition(nodes.count == columns.count)
         var path: [GINode] = []
         var waits: [NSNumber: NSNumber] = [:]
         var reachedTrunk = false
@@ -288,7 +286,7 @@ public final class GICompactPathPlacement: NSObject {
         for (index, node) in nodes.enumerated() {
             if satellite && !node.isDummy && (reachedTrunk || node === attachment) {
                 reachedTrunk = true
-                sharedLane = columns[index]
+                sharedLane = NSNumber(value: Double(node.x))
             }
             if reachedTrunk {
                 if node.isDummy && node.primaryLine === line {
