@@ -15,6 +15,55 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift satellite lane bounds preserve outside placement and ancestor fans", arguments: [false, true], [false, true])
+    func swiftSatelliteLaneBoundsPreservePlacement(fan: Bool, padding: Bool) {
+        let first = GICompactLanePreference(satelliteSourceLane: 8, trunkLane: 5, trunkOrigin: 5, ancestorFan: fan, projectedLabelPadding: padding, incomingLane: nil)
+        #expect(first.preferredLane == 8)
+        #expect(first.sourceLane == 8)
+        #expect(first.spinOff)
+        #expect(first.upperBound == (fan ? 7 : 4))
+        #expect(first.lowerBound == (fan && padding ? 1 : 0))
+        let later = GICompactLanePreference(satelliteSourceLane: 14, trunkLane: 11, trunkOrigin: 5, ancestorFan: fan, projectedLabelPadding: padding, incomingLane: nil)
+        #expect(later.lowerBound == (fan ? (padding ? 1 : 0) : 12))
+        #expect(later.upperBound == (fan ? 13 : CGFloat.greatestFiniteMagnitude))
+    }
+
+    @Test("Swift remote integrations override satellite fan bounds", arguments: [0.0, 14.0])
+    func swiftSatelliteIntegrationUsesTrunkCorridor(incoming: Double) {
+        let preference = GICompactLanePreference(satelliteSourceLane: 8, trunkLane: 5, trunkOrigin: 5, ancestorFan: true, projectedLabelPadding: true, incomingLane: NSNumber(value: incoming))
+        let incomingLane = CGFloat(incoming)
+        #expect(!preference.spinOff)
+        #expect(preference.sourceLane == 5)
+        #expect(preference.preferredLane == floor((5 + incomingLane) / 2))
+        #expect(preference.lowerBound == min(5, incomingLane) + 1)
+        #expect(preference.upperBound == max(5, incomingLane) - 1)
+    }
+
+    @Test("Swift feature and continuation lanes retain ownership semantics", arguments: [false, true])
+    func swiftFeatureLanePreferencePreservesOwnership(owned: Bool) {
+        let preference = GICompactLanePreference(sourceLane: 0, owned: owned, incomingLane: nil)
+        #expect(preference.sourceLane == 0)
+        #expect(preference.preferredLane == (owned ? 0 : 1))
+        #expect(preference.spinOff == owned)
+        #expect(preference.lowerBound == 0)
+        #expect(preference.upperBound == CGFloat.greatestFiniteMagnitude)
+        let integration = GICompactLanePreference(sourceLane: 8, owned: owned, incomingLane: 1)
+        #expect(!integration.spinOff)
+        #expect(integration.preferredLane == 4)
+        #expect(integration.lowerBound == 2)
+        #expect(integration.upperBound == 7)
+    }
+
+    @Test("Swift default lane preference retains its initial lane")
+    func swiftDefaultLanePreferencePreservesInitialLane() {
+        let preference = GICompactLanePreference(initialLane: 3)
+        #expect(preference.preferredLane == 3)
+        #expect(preference.sourceLane == 0)
+        #expect(!preference.spinOff)
+        #expect(preference.lowerBound == 0)
+        #expect(preference.upperBound == CGFloat.greatestFiniteMagnitude)
+    }
+
     @Test("Swift path analysis ignores same-lane parents within coordinate tolerance", arguments: [0.0, 0.0000005, 0.000002])
     func swiftPathIncomingLanePreservesTolerance(offset: Double) throws {
         let notation = "a0 - a1\nf0(a0)\ng0(a0)\nm1(a1,f0,g0)<main>"
