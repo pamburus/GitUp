@@ -57,3 +57,37 @@ public final class GICompactBranchColors: NSObject {
         return hash % paletteSize
     }
 }
+
+#if canImport(AppKit)
+import AppKit
+
+extension GICompactBranchColors {
+    /// Apply a complete graph's colors through the private model setters.
+    /// Drawing-line colors are tracked separately from first-parent ownership.
+    @objc public static func apply(
+        nodes: [GINode], lines: [GILine], branches: [GIBranch], owningBranches: [NSNumber: GIBranch],
+        palette: [NSColor], setNodeColor: (GINode, NSColor?) -> Void, setLineColor: (GILine, NSColor?) -> Void
+    ) {
+        var mainLineColors: [GILine: NSColor] = [:]
+        for branch in branches {
+            let index = paletteIndex(for: branch, paletteSize: UInt(palette.count))
+            if let mainLine = branch.mainLine {
+                let color = palette[Int(index)]
+                mainLineColors[mainLine] = color
+                setLineColor(mainLine, color)
+            }
+        }
+        let owners = colorOwners(nodes: nodes, owningBranches: owningBranches)
+        for node in nodes {
+            let owner = node.commit.flatMap { owners[NSNumber(value: $0.autoIncrementID)] }
+            let color = owner?.mainLine.flatMap { mainLineColors[$0] }
+            setNodeColor(node, color)
+        }
+        for line in lines where !line.isBranchMainLine {
+            let owner = connectorOwner(for: line, colorOwners: owners)
+            let color = owner?.mainLine.flatMap { mainLineColors[$0] }
+            setLineColor(line, color)
+        }
+    }
+}
+#endif
