@@ -1397,6 +1397,33 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Compact waiting spans ignore subpixel lane noise")
+    func compactWaitingSpansIgnoreCoordinateNoise() throws {
+        let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>"
+        try withGraph(notation) { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let nodes = try #require(tip.primaryLine.nodes as? [GINode])
+            for case let node as GINode in graph.nodes { node.setValue(0.0, forKey: "x") }
+            for node in nodes where node !== root { node.setValue(11.0, forKey: "x") }
+            root.setValue(1.0, forKey: "x")
+            let firstView = GIGraphView(frame: .zero)
+            firstView.graph = graph
+            let key = NSValue(nonretainedObject: tip.primaryLine)
+            let original = try #require(firstView.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let expected = try #require(original[key])
+            let waiting = nodes.filter(\.isDummy)
+            #expect(waiting.count > 2)
+            for (index, node) in waiting.enumerated() {
+                node.setValue(11.0 + (index.isMultiple(of: 2) ? 0.00000001 : 0), forKey: "x")
+            }
+            let noisyView = GIGraphView(frame: .zero)
+            noisyView.graph = graph
+            let noisy = try #require(noisyView.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            #expect(noisy[key] == expected)
+        }
+    }
+
     @Test("Wide waiting arrivals borrow height only in clear corridors", arguments: [false, true])
     func wideWaitingArrivalUsesAvailableHeight(blocked: Bool) throws {
         try withGraph("r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>") { graph, history in
