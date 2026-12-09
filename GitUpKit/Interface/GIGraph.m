@@ -742,9 +742,6 @@
   NSMutableSet<NSNumber*>* titlePaddingColumns = [NSMutableSet set];
   NSMutableSet<NSNumber*>* multilineTipCommits = [NSMutableSet set];
   for (GIBranch* branch in rankedBranches) {
-    if (![branches containsObject:branch] && !projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
-      continue;
-    }
     NSMutableSet<NSString*>* displayedUpstreams = [NSMutableSet set];
     NSUInteger rows = branch.localBranches.count + branch.tags.count;
     for (GCHistoryLocalBranch* local in branch.localBranches) {
@@ -759,7 +756,7 @@
     }
     if (rows > 1) {
       [multilineTipCommits addObject:@(branch.tipNode.commit.autoIncrementID)];
-      if (projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)]) {
+      if (projectedTipAnchors[@(branch.tipNode.commit.autoIncrementID)] || ![branches containsObject:branch]) {
         continue;
       }
       reserve(branch.mainLine.x - 1, branch.tipNode.layer.index);
@@ -909,7 +906,7 @@
     GCHistoryCommit* projectedTipAnchor = line.branchMainLine ? projectedTipAnchors[@(tipNode.commit.autoIncrementID)] : nil;
     GCHistoryCommit* satelliteAnchor = projectedTipAnchor ?: (line.branchMainLine ? satelliteAnchors[@(tipNode.commit.autoIncrementID)] : nil);
     BOOL ancestorFan = projectedTipAnchor || (satelliteAnchor && ![relatedSatellites containsObject:line.branch] && joinsAncestorFan(satelliteAnchor));
-    BOOL projectedLabelPadding = projectedTipAnchor && [multilineTipCommits containsObject:@(tipNode.commit.autoIncrementID)];
+    BOOL projectedLabelPadding = line.branchMainLine && [multilineTipCommits containsObject:@(tipNode.commit.autoIncrementID)];
     if (line.branchMainLine && !satelliteAnchor) {
       // The original drawing line can belong to a different branch than its
       // real commits after shared ancestry is claimed. Keep dummy waits with
@@ -1163,6 +1160,35 @@
         [rows addIndexesInRange:NSMakeRange(child.layer.index, parent.layer.index - child.layer.index + 1)];
       }
     }
+  }
+  // Ancestor markers on remote paths may be allocated after nearby lanes fill.
+  // Keep these short prefixes beside their actual commit, inserting a column
+  // when necessary instead of crossing unrelated branches to reach an outer lane.
+  for (GIBranch* branch in rankedBranches) {
+    NSArray<GINode*>* nodes = branch.mainLine.nodes;
+    GINode* first = nodes.firstObject;
+    GINode* attachment = nodes.lastObject;
+    if (!first.dummy || attachment.dummy || branch.localBranches.count ||
+        owners[@(first.commit.autoIncrementID)] || fabs(first.x - attachment.x) <= 2) continue;
+    BOOL prefixOnly = YES;
+    for (NSUInteger i = 0; i + 1 < nodes.count; ++i) {
+      if (!nodes[i].dummy || nodes[i].primaryLine != branch.mainLine) { prefixOnly = NO; break; }
+    }
+    if (!prefixOnly) continue;
+    CGFloat insertion = attachment.x;
+    for (GINode* node in _nodes) {
+      if (node.x >= insertion) ++node.x;
+    }
+    for (GILine* line in _lines) {
+      if (line.x >= insertion) ++line.x;
+    }
+    NSMutableSet<NSNumber*>* shiftedPadding = [NSMutableSet set];
+    for (NSNumber* column in titlePaddingColumns) {
+      [shiftedPadding addObject:@(column.doubleValue >= insertion ? column.doubleValue + 1 : column.doubleValue)];
+    }
+    titlePaddingColumns = shiftedPadding;
+    for (NSUInteger i = 0; i + 1 < nodes.count; ++i) nodes[i].x = insertion;
+    branch.mainLine.x = insertion;
   }
   // Fixed trunk spacing is an allocation aid, not permanent blank space.
   // Remove globally empty columns with an order-preserving mapping, retaining
