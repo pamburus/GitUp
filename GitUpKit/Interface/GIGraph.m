@@ -32,6 +32,7 @@
   NSMutableArray* _nodes;
   NSMutableArray* _nodesWithReferences;
   NSDictionary<NSNumber*, GIBranch*>* _compactCommitBranches;
+  NSDictionary<NSNumber*, NSNumber*>* _compactMinimumRows;
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options {
@@ -52,6 +53,7 @@
 #endif
 
     [self _computeNodePositions];
+    if (_options & kGIGraphOption_CompactLayout) [self _relaxCompactCommitRows];
 #if __GI_HAS_APPKIT__
     [self _computeNodeAndLineColors];
 #endif
@@ -357,6 +359,9 @@
             }
           }
 
+          // Local bend relaxation can postpone real commits into waiting rows.
+          ready = ready && (_compactMinimumRows[@(commit.autoIncrementID)].unsignedIntegerValue <= layer.index);
+
           // Create new node (dummy if the commit is not ready)
           GINode* node;
           if (ready) {
@@ -435,7 +440,7 @@
           break;
         }
       }
-      XLOG_DEBUG_CHECK(found);
+      XLOG_DEBUG_CHECK(found || _compactMinimumRows);
 #endif
 
       // Save new layer
@@ -449,6 +454,69 @@
   }
   GC_POINTER_LIST_FREE(newSkipList);
   GC_POINTER_LIST_FREE(skipList);
+}
+
+// Delay only a side path with spare rows before its fixed parent history.
+// Rebuild the dummy chains as well: hit testing and ancestor traversal rely on
+// every parent link advancing exactly one layer, even across a stretched bend.
+- (void)_relaxCompactCommitRows {
+  NSMutableDictionary<NSNumber*, NSNumber*>* rows = [NSMutableDictionary dictionary];
+  for (GINode* node in _nodes) {
+    if (!node.dummy) rows[@(node.commit.autoIncrementID)] = @(node.layer.index);
+  }
+  BOOL changed = NO;
+  for (GILine* line in _lines) {
+    NSArray<GINode*>* nodes = line.nodes;
+    GINode* source = nodes.firstObject;
+    if (source.dummy || source.primaryLine == line || line.branchMainLine) continue;
+    NSMutableArray<GINode*>* movable = [NSMutableArray array];
+    NSMutableSet<NSNumber*>* members = [NSMutableSet set];
+    for (NSUInteger i = 1; i < nodes.count; ++i) {
+      GINode* node = nodes[i];
+      if (node.dummy) continue;
+      if (node.primaryLine != line) break;
+      [movable addObject:node];
+      [members addObject:@(node.commit.autoIncrementID)];
+    }
+    GINode* first = movable.firstObject;
+    if (!first) continue;
+    NSInteger sourceRow = rows[@(source.commit.autoIncrementID)].integerValue;
+    NSInteger firstRow = rows[@(first.commit.autoIncrementID)].integerValue;
+    NSInteger shift = (NSInteger)ceil(fabs(first.x - source.x)) - (firstRow - sourceRow);
+    if (shift <= 0) continue;
+    // All external parents stay fixed. Their waiting rows bound how far the
+    // entire adjacent sequence may move without changing any relationship.
+    for (GINode* node in movable) {
+      NSInteger row = rows[@(node.commit.autoIncrementID)].integerValue;
+      for (GCHistoryCommit* parent in node.commit.parents) {
+        NSNumber* key = @(parent.autoIncrementID);
+        if (![members containsObject:key] && rows[key]) {
+          shift = MIN(shift, rows[key].integerValue - row - 1);
+        }
+      }
+    }
+    if (shift <= 0) continue;
+    for (GINode* node in movable) {
+      NSNumber* key = @(node.commit.autoIncrementID);
+      rows[key] = @(rows[key].integerValue + shift);
+    }
+    changed = YES;
+  }
+  if (!changed) return;
+  _compactMinimumRows = rows;
+  memset(_mapping, 0, _history.nextAutoIncrementID * sizeof(GINode*));
+  _branches = [NSMutableArray array];
+  _layers = [NSMutableArray array];
+  _lines = [NSMutableArray array];
+  _nodes = [NSMutableArray array];
+  _nodesWithReferences = [NSMutableArray array];
+  _numberOfDummyNodes = 0;
+  [self _generateGraph];
+  _compactMinimumRows = nil;
+  [self _computeNodePositions];
+#if DEBUG
+  [self _validateTopology];
+#endif
 }
 
 - (void)_computeNodePositions {

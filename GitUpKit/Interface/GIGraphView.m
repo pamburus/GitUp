@@ -1197,7 +1197,8 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
       NSUInteger runEnd = first + 1;
       while (runEnd + 1 < nodes.count && nodes[runEnd].dummy && nodes[runEnd].x == waiting.x) ++runEnd;
       NSUInteger last = first + 1;
-      while (last + 1 < runEnd && nodes[last + 1].layer.y - nodes[first].layer.y <= ceil(width)) ++last;
+      while (last + 1 <= runEnd && nodes[last + 1].x == waiting.x &&
+             nodes[last + 1].layer.y - nodes[first].layer.y <= ceil(width)) ++last;
       NSValue* arrival = arrivals[@(runEnd)];
       if (arrival && arrival.rangeValue.location < last) {
         // If both bends compete for a short waiting track, share its height
