@@ -1262,7 +1262,13 @@ static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NS
         if (direction * (nodes[i].x - nodes[i - 1].x) < -kEpsilon) monotone = NO;
       }
       if (width > kEpsilon && height <= 2 * sqrt(2) * width && monotone) {
-        [arrivals removeAllObjects];
+        // This replaces only the merge prefix. Older real commits on the
+        // same drawing line may have their own later departure/arrival bends.
+        for (NSNumber* plannedEnd in arrivals.allKeys) {
+          if (arrivals[plannedEnd].rangeValue.location < mergeEnd) {
+            [arrivals removeObjectForKey:plannedEnd];
+          }
+        }
         arrivals[@(mergeEnd)] = [NSValue valueWithRange:NSMakeRange(0, mergeEnd)];
       }
     }

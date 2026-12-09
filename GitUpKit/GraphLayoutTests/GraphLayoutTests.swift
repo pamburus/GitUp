@@ -1446,6 +1446,39 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A short merge prefix preserves later bends and neighboring arrivals", arguments: [-1.0, 1.0])
+    func shortMergePrefixPreservesLaterArrivals(direction: Double) throws {
+        let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8 - a9 - a10 - a11 - a12<main>\nf0(r0) - f1 - f2 - f3\nm0(a11,f3)\nm1(a12,f3,m0)<topic>\ng0(r0)<outer>"
+        try withGraph(notation) { graph, history in
+            let child = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let outer = try #require(graph.node(for: history.mockCommit(withName: "g0")))
+            let mergeParent = try #require(history.mockCommit(withName: "f3"))
+            let lines = try #require(graph.lines as? [GILine])
+            let connector = try #require(lines.first { line in
+                !line.isBranchMainLine && (line.nodes.first as? GINode) === child && (line.nodes as? [GINode])?.contains { $0.commit == mergeParent } == true
+            })
+            let nodes = try #require(connector.nodes as? [GINode])
+            #expect(nodes.last === root)
+            let prefixEnd = try #require(nodes.indices.dropFirst().first { !nodes[$0].isDummy })
+            #expect(prefixEnd > 1)
+            #expect(prefixEnd <= 5)
+            for case let node as GINode in graph.nodes { node.setValue(5.0, forKey: "x") }
+            for node in nodes where node !== root { node.setValue(5.0 + 2 * direction, forKey: "x") }
+            child.setValue(5.0 + 4 * direction, forKey: "x")
+            for case let node as GINode in outer.primaryLine.nodes where node !== root {
+                node.setValue(5.0 + 4 * direction, forKey: "x")
+            }
+            let view = GIGraphView(frame: .zero)
+            view.graph = graph
+            let spans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
+            let innerSpans = try #require(spans[NSValue(nonretainedObject: connector)])
+            let outerSpans = try #require(spans[NSValue(nonretainedObject: outer.primaryLine)])
+            #expect(innerSpans.last?.rangeValue.length == 2)
+            #expect(outerSpans.last?.rangeValue.length == 4)
+        }
+    }
+
     @Test("A merge detour sizes each bend from its adjacent points", arguments: [-1.0, 1.0])
     func mergeDetourKeepsLocalBendDimensions(direction: Double) throws {
         let notation = "a0 - a1 - a2 - a3 - a4 - a5<main>\nm1(a5,a1)<topic>"
