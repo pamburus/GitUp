@@ -6,6 +6,22 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
+    @Test("Shared upstream work branches do not reorder independent trunks")
+    func sharedUpstreamPreservesIndependentTrunkOrder() throws {
+        let main = "r0 - a1(r0)" + (2...30).map { " - a\($0)" }.joined() + "<main>"
+        let secondary = "b0" + (1...10).map { " - b\($0)" }.joined() + "<secondary>[origin/secondary]"
+        let topics = "f0(b8) - f1<work-one>\ng0(b5) - g1<work-two>"
+        try withGraph(main + "\n" + secondary + "\n" + topics, virtual: true) { _, history in
+            let upstream = try #require(history.historyRemoteBranch(withName: "origin/secondary"))
+            for name in ["secondary", "work-one", "work-two"] {
+                let local = try #require(history.historyLocalBranch(withName: name))
+                local.setValue(upstream, forKey: "upstream")
+            }
+            let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: 33)))
+            #expect(try x("a30", graph, history) < x("b10", graph, history))
+        }
+    }
+
     private func withGraph(_ notation: String, compact: Bool = true, virtual: Bool = false, _ check: (GIGraph, GCHistory) throws -> Void) throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
         let repository = try GCRepository(newLocalRepository: path, bare: true)
@@ -233,8 +249,7 @@ struct GraphLayoutTests {
         try withGraph("r0 - a1(r0) - a2<alpha>\nb0(r0) - b1<beta>\nm0(a2,b1)<merged>") { graph, history in
             for case let layer as GILayer in graph.layers {
                 let layerNodes = try #require(layer.nodes as? [GINode])
-                let positions = try layerNodes.map { value in
-                    let node = try #require(value as? GINode)
+                let positions = try layerNodes.map { node in
                     return try #require(node.value(forKey: "x") as? Double)
                 }
                 #expect(Set(positions).count == positions.count)
@@ -380,7 +395,7 @@ struct GraphLayoutTests {
             let mergeCommit = try #require(history.mockCommit(withName: "m0"))
             let merge = try #require(graph.node(for: mergeCommit))
             let connector = try #require((graph.lines as? [GILine])?.first { line in
-                guard let first = line.nodes?.first as? GINode, let last = line.nodes?.last as? GINode else { return false }
+                guard let first = line.nodes?.first as? GINode else { return false }
                 return first === merge && (line.nodes as? [GINode])?.contains(where: { !$0.isDummy && $0.commit === stableCommit }) == true
             })
             let connectorColor = try #require(connector.value(forKey: "color") as? NSObject)
@@ -739,8 +754,9 @@ struct GraphLayoutTests {
             }
             let view = GIGraphView(frame: NSRect(x: 0, y: 0, width: 1600, height: 1000))
             view.graph = graph
-            func render() throws -> NSBitmapImageRep {
-                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            @MainActor func render() throws -> NSBitmapImageRep {
+                let cachedBitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+                let bitmap = try #require(cachedBitmap)
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 return bitmap
             }
