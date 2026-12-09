@@ -816,23 +816,13 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
   }
   for (GILine* line in _lines) {
     NSArray<GINode*>* nodes = line.nodes;
+    NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:nodes.count];
+    for (GINode* node in nodes) [columns addObject:@(node.x)];
+    NSNumber* connectorEnd = [GICompactPathAnalysis mergeConnectorEndIn:line owners:owners columns:columns];
+    if (!connectorEnd) continue;
+    NSUInteger connectionEnd = connectorEnd.unsignedIntegerValue;
     GINode* source = nodes.firstObject;
-    NSUInteger connectionEnd = 1;
-    while (connectionEnd < nodes.count && nodes[connectionEnd].dummy) ++connectionEnd;
-    if (connectionEnd >= nodes.count) continue;
     GINode* destination = nodes[connectionEnd];
-    if (line.branchMainLine || source.dummy || destination.dummy ||
-        owners[@(source.commit.autoIncrementID)] || !owners[@(destination.commit.autoIncrementID)] ||
-        ![source.commit.parents containsObject:destination.commit] ||
-        [source.commit.parents.firstObject isEqualToCommit:destination.commit]) continue;
-    CGFloat lower = MIN(source.x, destination.x), upper = MAX(source.x, destination.x);
-    if (upper <= lower || connectionEnd < 2) continue;
-    BOOL outside = NO, pure = YES;
-    for (NSUInteger i = 1; i < connectionEnd; ++i) {
-      if (!nodes[i].dummy || nodes[i].primaryLine != line) { pure = NO; break; }
-      outside |= nodes[i].x < lower || nodes[i].x > upper;
-    }
-    if (!pure || !outside) continue;
     GIConnectorObstacle* obstacles = (GIConnectorObstacle*)obstacleData.mutableBytes;
     NSUInteger obstacleCount = obstacleData.length / sizeof(GIConnectorObstacle);
     // Score half-cell gaps before inserting a column into the existing layout.
