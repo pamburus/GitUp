@@ -27,6 +27,12 @@ typedef struct {
   __unsafe_unretained GILine* line;
 } GIConnectorObstacle;
 
+// Compact lanes are separated by at least half a cell. Ignore only numerical
+// noise, well below that spacing, when comparing calculated lane coordinates.
+static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
+  return fabs(a - b) < 0.000001;
+}
+
 static CGFloat _ConnectorOrientation(CGPoint a, CGPoint b, CGPoint c) {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 }
@@ -148,7 +154,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
   GC_POINTER_LIST_ALLOCATE(newSkipList, 32);
   BOOL* skipped = NULL;
   if (!_tipCommits && (_options & (kGIGraphOption_SkipStaleBranchTips | kGIGraphOption_SkipStandaloneTagTips | kGIGraphOption_SkipStandaloneRemoteBranchTips))) {
-    skipped = calloc(_history.nextAutoIncrementID, sizeof(BOOL));
+    skipped = (BOOL*)calloc(_history.nextAutoIncrementID, sizeof(BOOL));
   }
   GCHistoryCommit* headCommit = _history.HEADCommit;
 
@@ -552,7 +558,8 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     if (!first) continue;
     NSInteger sourceRow = rows[@(source.commit.autoIncrementID)].integerValue;
     NSInteger firstRow = rows[@(first.commit.autoIncrementID)].integerValue;
-    NSInteger shift = (NSInteger)ceil(fabs(first.x - source.x)) - (firstRow - sourceRow);
+    CGFloat requiredRows = ceil(fabs(first.x - source.x));
+    NSInteger shift = (NSInteger)requiredRows - (firstRow - sourceRow);
     if (shift <= 0) continue;
     // All external parents stay fixed. Their waiting rows bound how far the
     // entire adjacent sequence may move without changing any relationship.
@@ -1056,7 +1063,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       preferred = sourceLane;
       spinOff = YES;
       if (!ancestorFan) {
-        if (trunkLane == trunkOrigin) {
+        if (_CompactCoordinatesEqual(trunkLane, trunkOrigin)) {
           upper = trunkLane - 1;
         } else {
           lower = trunkLane + 1;
@@ -1076,7 +1083,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
         if (!node.dummy) {
           for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
             NSNumber* parentLane = owners[@([node.commit.parents[i] autoIncrementID])];
-            if (parentLane && (parentLane.doubleValue != trunkLane)) {
+            if (parentLane && !_CompactCoordinatesEqual(parentLane.doubleValue, trunkLane)) {
               incoming = parentLane;
               break;
             }
@@ -1106,7 +1113,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
           for (NSUInteger i = 1; i < node.commit.parents.count; ++i) {
             GCHistoryCommit* parent = node.commit.parents[i];
             NSNumber* owner = owners[@(parent.autoIncrementID)];
-            if (owner && owner.doubleValue != source) {
+            if (owner && !_CompactCoordinatesEqual(owner.doubleValue, source)) {
               incoming = owner;
               break;
             }
@@ -1121,7 +1128,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
         // commits, without containing an intermediate merge of its own.
         GINode* attachment = line.nodes.lastObject;
         NSNumber* ancestorOwner = owners[@(attachment.commit.autoIncrementID)];
-        if (ancestorOwner && ancestorOwner.doubleValue != source) {
+        if (ancestorOwner && !_CompactCoordinatesEqual(ancestorOwner.doubleValue, source)) {
           incoming = ancestorOwner;
         }
       }
@@ -1191,7 +1198,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
         intersects |= [crossings[@(candidate)] intersectsIndexesInRange:range];
         // A detour must not cross an intervening trunk or another temporary path.
         for (CGFloat between = MIN(sourceLane, candidate) + 1; between < MAX(sourceLane, candidate); ++between) {
-          BOOL permanent = (between >= trunkOrigin) && (fmod(between - trunkOrigin, spacing) == 0) && (between < trunkOrigin + trunk * spacing);
+          BOOL permanent = (between >= trunkOrigin) && _CompactCoordinatesEqual(remainder(between - trunkOrigin, spacing), 0) && (between < trunkOrigin + trunk * spacing);
           if (permanent || [occupied[@(between)] intersectsIndexesInRange:range]) {
             intersects = YES;
             break;
@@ -1199,7 +1206,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
         }
       }
       // Trunk lanes remain reserved even where they have no node on this row.
-      BOOL trunkLane = (!line.branchMainLine || satelliteAnchor) && (candidate >= trunkOrigin) && (fmod(candidate - trunkOrigin, spacing) == 0) && (candidate < trunkOrigin + trunk * spacing);
+      BOOL trunkLane = (!line.branchMainLine || satelliteAnchor) && (candidate >= trunkOrigin) && _CompactCoordinatesEqual(remainder(candidate - trunkOrigin, spacing), 0) && (candidate < trunkOrigin + trunk * spacing);
       if (!trunkLane && !intersects) {
         lane = candidate;
         break;
@@ -1252,7 +1259,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
     NSArray<GINode*>* nodes = line.nodes;
     for (NSUInteger first = 0; first + 1 < nodes.count;) {
       NSUInteger last = first + 1;
-      while (last + 1 < nodes.count && nodes[first].x == nodes[last].x && nodes[last].x == nodes[last + 1].x) ++last;
+      while (last + 1 < nodes.count && _CompactCoordinatesEqual(nodes[first].x, nodes[last].x) && _CompactCoordinatesEqual(nodes[last].x, nodes[last + 1].x)) ++last;
       GIConnectorObstacle segment = { CGPointMake(nodes[first].x, nodes[first].layer.y),
                                       CGPointMake(nodes[last].x, nodes[last].layer.y), line };
       [obstacleData appendBytes:&segment length:sizeof(segment)];
@@ -1285,7 +1292,7 @@ static BOOL _ConnectorSegmentsCross(CGPoint a, CGPoint b, CGPoint c, CGPoint d) 
       outside |= nodes[i].x < lower || nodes[i].x > upper;
     }
     if (!pure || !outside) continue;
-    GIConnectorObstacle* obstacles = obstacleData.mutableBytes;
+    GIConnectorObstacle* obstacles = (GIConnectorObstacle*)obstacleData.mutableBytes;
     NSUInteger obstacleCount = obstacleData.length / sizeof(GIConnectorObstacle);
     CGFloat lane = floor((lower + upper) / 2) + 1;
     NSUInteger bestCrossings = NSUIntegerMax;
