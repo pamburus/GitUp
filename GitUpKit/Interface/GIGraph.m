@@ -25,11 +25,6 @@
 #define COMMIT_SKIPPED(c) skipped[c.autoIncrementID]
 #define MAP_COMMIT_TO_NODE(c) _mapping[c.autoIncrementID]
 
-typedef struct {
-  CGPoint start, end;
-  __unsafe_unretained GILine* line;
-} GIConnectorObstacle;
-
 // Compact lanes are separated by at least half a cell. Ignore only numerical
 // noise, well below that spacing, when comparing calculated lane coordinates.
 static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
@@ -790,7 +785,7 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     for (GILine* line in _lines) line.x = shiftedColumns[@(line.x)].doubleValue;
     [titlePaddingColumns setSet:mapping.paddingColumns];
   };
-  NSMutableData* obstacleData = [NSMutableData data];
+  GICompactConnectorObstacles* obstacles = [[GICompactConnectorObstacles alloc] init];
   for (GILine* line in _lines) {
     NSArray<GINode*>* nodes = line.nodes;
     NSMutableArray<NSNumber*>* columns = [NSMutableArray arrayWithCapacity:nodes.count];
@@ -799,9 +794,7 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
       NSRange range = value.rangeValue;
       GINode* first = nodes[range.location];
       GINode* last = nodes[NSMaxRange(range)];
-      GIConnectorObstacle segment = { CGPointMake(first.x, first.layer.y),
-                                      CGPointMake(last.x, last.layer.y), line };
-      [obstacleData appendBytes:&segment length:sizeof(segment)];
+      [obstacles appendWithStart:CGPointMake(first.x, first.layer.y) end:CGPointMake(last.x, last.layer.y) owner:line];
     }
   }
   CGFloat firstLocalTrunk = CGFLOAT_MAX, lastLocalTrunk = -CGFLOAT_MAX;
@@ -820,21 +813,11 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     NSUInteger connectionEnd = connectorEnd.unsignedIntegerValue;
     GINode* source = nodes.firstObject;
     GINode* destination = nodes[connectionEnd];
-    GIConnectorObstacle* obstacles = (GIConnectorObstacle*)obstacleData.mutableBytes;
-    NSUInteger obstacleCount = obstacleData.length / sizeof(GIConnectorObstacle);
     // Score half-cell gaps before inserting a column into the existing layout.
     CGFloat lane = [GICompactPathAnalysis connectorInsertionLaneFrom:CGPointMake(source.x, source.layer.y)
                                                                  to:CGPointMake(destination.x, destination.layer.y)
                                                       crossingCount:^NSUInteger(GICompactConnectorRoute* candidateRoute) {
-      CGPoint route[4] = { candidateRoute.source, candidateRoute.departure, candidateRoute.arrival, candidateRoute.destination };
-      NSUInteger count = 0;
-      for (NSUInteger i = 0; i < obstacleCount; ++i) {
-        if (obstacles[i].line == line) continue;
-        for (NSUInteger j = 0; j < 3; ++j) {
-          if ([GICompactPathAnalysis segmentsCrossFrom:route[j] to:route[j + 1] from:obstacles[i].start to:obstacles[i].end]) ++count;
-        }
-      }
-      return count;
+      return [obstacles crossingsWithRoute:candidateRoute excluding:line];
     }];
     // Temporary routing must not expand the permanent trunk corridor. Its
     // existing lanes are reused; new capacity belongs outside those trunks.
@@ -842,17 +825,10 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
     insertColumn(lane);
     if (firstLocalTrunk >= lane) ++firstLocalTrunk;
     if (lastLocalTrunk >= lane) ++lastLocalTrunk;
-    for (NSUInteger i = 0; i < obstacleCount; ++i) {
-      if (obstacles[i].start.x >= lane) ++obstacles[i].start.x;
-      if (obstacles[i].end.x >= lane) ++obstacles[i].end.x;
-    }
+    [obstacles insertColumnAt:lane];
     for (NSUInteger i = 1; i < connectionEnd; ++i) nodes[i].x = lane;
     line.x = lane;
-    for (NSUInteger i = 0; i < obstacleCount; ++i) {
-      if (obstacles[i].line != line) continue;
-      if (obstacles[i].start.y > source.layer.y && obstacles[i].start.y < destination.layer.y) obstacles[i].start.x = lane;
-      if (obstacles[i].end.y > source.layer.y && obstacles[i].end.y < destination.layer.y) obstacles[i].end.x = lane;
-    }
+    [obstacles rerouteWithOwner:line fromRow:source.layer.y toRow:destination.layer.y lane:lane];
   }
   // Ancestor markers on remote paths may be allocated after nearby lanes fill.
   // Keep these short prefixes beside their actual commit, inserting a column
