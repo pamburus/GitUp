@@ -54,3 +54,31 @@ public final class GICompactBranchOwnership: NSObject {
         super.init()
     }
 }
+
+/// Initial trunk columns and real-commit lanes before side paths are placed.
+@objc(GICompactTrunkPlacement)
+public final class GICompactTrunkPlacement: NSObject {
+    @objc public let origin: CGFloat
+    @objc public let count: UInt
+    @objc public let lanes: [GIBranch: NSNumber]
+    @objc public let owners: [NSNumber: NSNumber]
+
+    @objc public init(displayBranches: [GIBranch], owningBranches: [NSNumber: GIBranch], satelliteCount: UInt, projectedTipCount: UInt, spacing: UInt) {
+        // Ancestor marker projections reserve three cells each. The final
+        // column compaction removes any of this capacity that remains unused.
+        let origin = CGFloat(1 + satelliteCount + 3 * projectedTipCount)
+        var lanes: [GIBranch: NSNumber] = [:]
+        for (index, branch) in displayBranches.enumerated() {
+            lanes[branch] = NSNumber(value: Double(origin + CGFloat(UInt(index) * spacing)))
+        }
+        var owners: [NSNumber: NSNumber] = [:]
+        for (key, branch) in owningBranches {
+            owners[key] = lanes[branch]
+        }
+        self.origin = origin
+        count = UInt(displayBranches.count)
+        self.lanes = lanes
+        self.owners = owners
+        super.init()
+    }
+}

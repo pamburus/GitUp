@@ -549,7 +549,6 @@
   GICompactBranchOwnership* ownership = [[GICompactBranchOwnership alloc] initWithTrunkBranches:branches lengths:lengths];
   NSDictionary<NSNumber*, GIBranch*>* owningBranches = ownership.owningBranches;
   NSArray<GIBranch*>* displayBranches = ownership.displayBranches;
-  NSMutableDictionary<NSNumber*, NSNumber*>* owners = [NSMutableDictionary dictionary];
   GICompactLaneReservations* reservations = [[GICompactLaneReservations alloc] init];
   NSDictionary* occupied = reservations.occupied;
   NSDictionary* crossings = reservations.crossings;
@@ -557,16 +556,13 @@
   NSUInteger projectedTipCount = tipClassification.projectedTipCount;
   NSDictionary<NSNumber*, GCHistoryCommit*>* projectedTipAnchors = tipClassification.projectedTipAnchors;
   NSSet<NSNumber*>* multilineTipCommits = tipClassification.multilineTipCommits;
-  // Ancestor projections also share the top rows with remote tips.
-  // Budget up to three cells each (tip plus multiline-label padding). The
-  // final empty-column pass removes any capacity that is not actually used.
-  CGFloat trunkOrigin = 1 + satellites.count + 3 * projectedTipCount;
-  NSUInteger trunk = 0;
+  GICompactTrunkPlacement* trunkPlacement = [[GICompactTrunkPlacement alloc] initWithDisplayBranches:displayBranches owningBranches:owningBranches satelliteCount:satellites.count projectedTipCount:projectedTipCount spacing:spacing];
+  CGFloat trunkOrigin = trunkPlacement.origin;
+  NSUInteger trunk = trunkPlacement.count;
+  NSDictionary<GIBranch*, NSNumber*>* trunkLanes = trunkPlacement.lanes;
+  NSDictionary<NSNumber*, NSNumber*>* owners = trunkPlacement.owners;
   for (GIBranch* branch in displayBranches) {
-    branch.mainLine.x = trunkOrigin + trunk++ * spacing;
-  }
-  for (NSNumber* key in owningBranches) {
-    owners[key] = @(owningBranches[key].mainLine.x);
+    branch.mainLine.x = trunkLanes[branch].doubleValue;
   }
   for (GINode* node in _nodes) {
     NSNumber* owner = owners[@(node.commit.autoIncrementID)];
