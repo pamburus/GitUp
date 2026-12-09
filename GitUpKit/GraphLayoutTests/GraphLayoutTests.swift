@@ -15,6 +15,28 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift branch colors retain UTF-16 hashing and unsigned overflow")
+    func swiftBranchColorsPreserveHashing() {
+        let cases: [(String, UInt)] = [
+            ("refs/heads/main", 4), ("refs/remotes/origin/topic", 2),
+            ("refs/heads/é", 4), ("refs/heads/😀", 1),
+            (String(repeating: "x", count: 100), 1)
+        ]
+        for (name, expected) in cases {
+            #expect(GICompactBranchColors.colorIndex(referenceNames: [name], fallbackSHA: "unused", paletteSize: 7) == expected)
+        }
+    }
+
+    @Test("Swift branch colors use the first sorted full reference name or SHA")
+    func swiftBranchColorsPreserveReferenceSelection() {
+        for names in [["refs/remotes/origin/topic", "refs/heads/main"], ["refs/heads/main", "refs/remotes/origin/topic"]] {
+            #expect(GICompactBranchColors.colorIndex(referenceNames: names, fallbackSHA: "unused", paletteSize: 7) == 4)
+        }
+        #expect(GICompactBranchColors.colorIndex(referenceNames: [], fallbackSHA: "abcdef0123456789", paletteSize: 7) == 2)
+        #expect(GICompactBranchColors.colorIndex(referenceNames: [], fallbackSHA: "", paletteSize: 7) == 0)
+        #expect(GICompactBranchColors.colorIndex(referenceNames: ["refs/heads/main"], fallbackSHA: "unused", paletteSize: 1) == 0)
+    }
+
     @Test("Swift side-path preferences retain endpoint fallback tolerance", arguments: [0.0, 0.0000005, 0.000002, -4.0])
     func swiftSidePathPreferencePreservesEndpointFallback(offset: Double) throws {
         try withGraph("r0 - a1(r0) - a2 - a3\nf0(r0) - f1 - f2\nm1(a3,f2)<main>", compact: false) { graph, history in

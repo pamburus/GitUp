@@ -847,12 +847,8 @@
       for (GCReference* reference in tip.remoteBranches) {
         [names addObject:reference.fullName];
       }
-      NSString* name = [names sortedArrayUsingSelector:@selector(compare:)].firstObject ?: tip.SHA1;
-      NSUInteger hash = 0;
-      for (NSUInteger i = 0; i < name.length; ++i) {
-        hash = hash * 33 + [name characterAtIndex:i];
-      }
-      branch.mainLine.color = colors[hash % numColors];
+      NSUInteger index = [GICompactBranchColors colorIndexWithReferenceNames:names fallbackSHA:tip.SHA1 paletteSize:numColors];
+      branch.mainLine.color = colors[index];
     }
     // Temporary integrations can originate on a different trunk from the
     // branch that eventually merges them. Follow first parents to determine
