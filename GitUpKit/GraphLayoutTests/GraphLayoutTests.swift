@@ -15,6 +15,32 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift column compaction handles empty input")
+    func swiftColumnMappingHandlesEmptyInput() {
+        #expect(GICompactColumnMapping(nodeColumns: [], paddingColumns: []).columns.isEmpty)
+    }
+
+    @Test("Swift column compaction preserves the leading margin", arguments: [-2.0, 0.0, 2.0])
+    func swiftColumnMappingPreservesLeadingMargin(first: Double) {
+        let mapping = GICompactColumnMapping(nodeColumns: [NSNumber(value: first), NSNumber(value: first + 10)], paddingColumns: [])
+        let origin = first > 0 ? 1 : 0
+        #expect(mapping.columns[NSNumber(value: first)] == NSNumber(value: origin))
+        #expect(mapping.columns[NSNumber(value: first + 10)] == NSNumber(value: origin + 1))
+        #expect(mapping.columns[NSNumber(value: first + 5)] == nil)
+    }
+
+    @Test("Swift column compaction keeps half-width gaps only for label-only columns")
+    func swiftColumnMappingPreservesLabelGaps() {
+        let mapping = GICompactColumnMapping(nodeColumns: [3, 5], paddingColumns: [2, 3, 4])
+        #expect(mapping.columns == [2: 1, 3: 1.5, 4: 2.5, 5: 3])
+    }
+
+    @Test("Swift column compaction orders fractional lanes numerically")
+    func swiftColumnMappingPreservesFractionalOrder() {
+        let mapping = GICompactColumnMapping(nodeColumns: [0, 0.5, 2, 10], paddingColumns: [1.5])
+        #expect(mapping.columns == [0: 0, 0.5: 1, 1.5: 2, 2: 2.5, 10: 3.5])
+    }
+
     @Test("Swift reservations accumulate rows without copying shared tables")
     func swiftReservationsAccumulateRows() throws {
         let reservations = GICompactLaneReservations()
