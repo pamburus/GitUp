@@ -170,3 +170,43 @@ public final class GICompactConnectorRoute: NSObject {
         super.init()
     }
 }
+
+/// Mutable obstacle geometry shared by successive connector-routing decisions.
+@objc(GICompactConnectorObstacles)
+public final class GICompactConnectorObstacles: NSObject {
+    private struct Segment {
+        var start: CGPoint
+        var end: CGPoint
+        let owner: NSObject
+    }
+
+    private var segments: [Segment] = []
+
+    @objc public func append(start: CGPoint, end: CGPoint, owner: NSObject) {
+        segments.append(Segment(start: start, end: end, owner: owner))
+    }
+
+    @objc public func crossings(route: GICompactConnectorRoute, excluding owner: NSObject) -> UInt {
+        var count: UInt = 0
+        for segment in segments where segment.owner !== owner {
+            if GICompactPathAnalysis.segmentsCross(from: route.source, to: route.departure, from: segment.start, to: segment.end) { count += 1 }
+            if GICompactPathAnalysis.segmentsCross(from: route.departure, to: route.arrival, from: segment.start, to: segment.end) { count += 1 }
+            if GICompactPathAnalysis.segmentsCross(from: route.arrival, to: route.destination, from: segment.start, to: segment.end) { count += 1 }
+        }
+        return count
+    }
+
+    @objc public func insertColumn(at lane: CGFloat) {
+        for index in segments.indices {
+            if segments[index].start.x >= lane { segments[index].start.x += 1 }
+            if segments[index].end.x >= lane { segments[index].end.x += 1 }
+        }
+    }
+
+    @objc public func reroute(owner: NSObject, fromRow: CGFloat, toRow: CGFloat, lane: CGFloat) {
+        for index in segments.indices where segments[index].owner === owner {
+            if segments[index].start.y > fromRow && segments[index].start.y < toRow { segments[index].start.x = lane }
+            if segments[index].end.y > fromRow && segments[index].end.y < toRow { segments[index].end.x = lane }
+        }
+    }
+}

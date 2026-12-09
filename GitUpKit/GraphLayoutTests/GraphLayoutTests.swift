@@ -15,6 +15,45 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift obstacles count route segments and exclude their own owner")
+    func swiftObstacleStorageCountsCrossings() {
+        let obstacles = GICompactConnectorObstacles()
+        let own = NSObject()
+        let other = NSObject()
+        let route = GICompactConnectorRoute(source: CGPoint(x: 2, y: 0), destination: CGPoint(x: 2, y: 6), lane: 2)
+        #expect(obstacles.crossings(route: route, excluding: own) == 0)
+        obstacles.append(start: CGPoint(x: 0, y: 2), end: CGPoint(x: 4, y: 2), owner: other)
+        obstacles.append(start: CGPoint(x: 0, y: 4), end: CGPoint(x: 4, y: 4), owner: own)
+        #expect(obstacles.crossings(route: route, excluding: own) == 1)
+        #expect(obstacles.crossings(route: route, excluding: NSObject()) == 2)
+    }
+
+    @Test("Swift obstacles shift endpoints at the inserted column")
+    func swiftObstacleStoragePreservesInsertion() {
+        let obstacles = GICompactConnectorObstacles()
+        let owner = NSObject()
+        let route = GICompactConnectorRoute(source: CGPoint(x: 4.5, y: 0), destination: CGPoint(x: 4.5, y: 6), lane: 4.5)
+        obstacles.append(start: CGPoint(x: 0, y: 3), end: CGPoint(x: 4, y: 3), owner: owner)
+        #expect(obstacles.crossings(route: route, excluding: NSObject()) == 0)
+        obstacles.insertColumn(at: 4)
+        #expect(obstacles.crossings(route: route, excluding: NSObject()) == 1)
+    }
+
+    @Test("Swift obstacles reroute only matching endpoints strictly inside the row bounds")
+    func swiftObstacleStoragePreservesRerouting() {
+        let obstacles = GICompactConnectorObstacles()
+        let owner = NSObject()
+        let other = NSObject()
+        let route = GICompactConnectorRoute(source: CGPoint(x: 0, y: 0), destination: CGPoint(x: 4, y: 6), lane: 3)
+        obstacles.append(start: CGPoint(x: 0, y: 1), end: CGPoint(x: 0, y: 5), owner: owner)
+        obstacles.append(start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: 6), owner: owner)
+        obstacles.append(start: CGPoint(x: 0, y: 1), end: CGPoint(x: 0, y: 5), owner: other)
+        #expect(obstacles.crossings(route: route, excluding: NSObject()) == 0)
+        obstacles.reroute(owner: owner, fromRow: 0, toRow: 6, lane: 2)
+        #expect(obstacles.crossings(route: route, excluding: NSObject()) == 1)
+        #expect(obstacles.crossings(route: route, excluding: owner) == 0)
+    }
+
     @Test("Swift column insertion shifts lanes at and beyond the insertion", arguments: [-2.0, 0.0, 2.5])
     func swiftColumnInsertionPreservesBoundary(insertion: Double) {
         let before = NSNumber(value: insertion - 0.5)
