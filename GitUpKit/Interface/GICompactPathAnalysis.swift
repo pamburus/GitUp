@@ -94,16 +94,20 @@ public final class GICompactPathAnalysis: NSObject {
     /// Coalesces vertical waiting runs so long histories do not multiply
     /// crossing checks. Each range runs from its first to last node index.
     @objc public static func obstacleRanges(columns: [NSNumber]) -> [NSValue] {
-        var ranges: [NSValue] = []
+        obstacleRanges(count: columns.count) { CGFloat(columns[$0].doubleValue) }.map { NSValue(range: $0) }
+    }
+
+    fileprivate static func obstacleRanges(count: Int, column: (Int) -> CGFloat) -> [NSRange] {
+        var ranges: [NSRange] = []
         var first = 0
-        while first + 1 < columns.count {
+        while first + 1 < count {
             var last = first + 1
-            while last + 1 < columns.count &&
-                abs(columns[first].doubleValue - columns[last].doubleValue) < 0.000001 &&
-                abs(columns[last].doubleValue - columns[last + 1].doubleValue) < 0.000001 {
+            while last + 1 < count &&
+                abs(column(first) - column(last)) < 0.000001 &&
+                abs(column(last) - column(last + 1)) < 0.000001 {
                 last += 1
             }
-            ranges.append(NSValue(range: NSRange(location: first, length: last - first)))
+            ranges.append(NSRange(location: first, length: last - first))
             first = last
         }
         return ranges
@@ -236,6 +240,15 @@ public final class GICompactConnectorObstacles: NSObject {
     }
 
     private var segments: [Segment] = []
+
+    @objc public func append(line: GILine) {
+        let nodes = line.nodes as? [GINode] ?? []
+        for range in GICompactPathAnalysis.obstacleRanges(count: nodes.count, column: { nodes[$0].x }) {
+            let first = nodes[range.location]
+            let last = nodes[NSMaxRange(range)]
+            append(start: CGPoint(x: first.x, y: first.layer.y), end: CGPoint(x: last.x, y: last.layer.y), owner: line)
+        }
+    }
 
     @objc public func append(start: CGPoint, end: CGPoint, owner: NSObject) {
         segments.append(Segment(start: start, end: end, owner: owner))

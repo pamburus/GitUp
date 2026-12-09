@@ -15,6 +15,23 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift obstacle construction reads node and layer coordinates")
+    func swiftObstacleConstructionPreservesGraphGeometry() throws {
+        try withGraph("a0 - a1 - a2<main>", compact: false) { graph, history in
+            let top = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let bottom = try #require(graph.node(for: history.mockCommit(withName: "a0")))
+            let line = try #require(top.primaryLine)
+            for case let node as GINode in line.nodes { node.setValue(2.0, forKey: "x") }
+            #expect(abs(top.layer.y) < 0.000001)
+            #expect(abs(bottom.layer.y - 2) < 0.000001)
+            let obstacles = GICompactConnectorObstacles()
+            obstacles.append(line: line)
+            let route = GICompactConnectorRoute(source: CGPoint(x: 0, y: -1), destination: CGPoint(x: 4, y: 3), lane: 3)
+            #expect(obstacles.crossings(route: route, excluding: NSObject()) == 1)
+            #expect(obstacles.crossings(route: route, excluding: line) == 0)
+        }
+    }
+
     @Test("Swift trunk label padding retains ranked order and excludes non-trunks")
     func swiftTrunkLabelPaddingPreservesSelection() throws {
         try withGraph("a0 - a1<main>[origin/main]\nb0 - b1<other>[origin/other]\nc0 - c1<single>", compact: false) { graph, _ in
