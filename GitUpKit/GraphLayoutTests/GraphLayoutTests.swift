@@ -15,6 +15,19 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift connector routes preserve adjacent bend spans", arguments: [false, true], [2.0, 12.0])
+    func swiftConnectorRoutePreservesBends(reverse: Bool, height: Double) throws {
+        let source = CGPoint(x: reverse ? 8 : 0, y: 3)
+        let destination = CGPoint(x: reverse ? 0 : 8, y: 3 + height)
+        let route = GICompactConnectorRoute(source: source, destination: destination, lane: 2.5)
+        #expect(route.source == source)
+        #expect(route.destination == destination)
+        let departure = min(reverse ? 5.5 : 2.5, height / 2)
+        let arrival = min(reverse ? 2.5 : 5.5, height / 2)
+        #expect(route.departure == CGPoint(x: 2.5, y: 3 + departure))
+        #expect(route.arrival == CGPoint(x: 2.5, y: 3 + height - arrival))
+    }
+
     @Test("Swift connector crossings exclude endpoints and collinear overlaps")
     func swiftConnectorCrossingBoundaries() {
         let a = CGPoint(x: 0, y: 0)

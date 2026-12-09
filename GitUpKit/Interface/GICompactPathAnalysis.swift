@@ -74,3 +74,21 @@ public final class GICompactPathAnalysis: NSObject {
         return nil
     }
 }
+
+/// A candidate connector path before a new column is inserted.
+@objc(GICompactConnectorRoute)
+public final class GICompactConnectorRoute: NSObject {
+    @objc public let source: CGPoint
+    @objc public let departure: CGPoint
+    @objc public let arrival: CGPoint
+    @objc public let destination: CGPoint
+
+    @objc public init(source: CGPoint, destination: CGPoint, lane: CGFloat) {
+        self.source = source
+        self.destination = destination
+        let halfHeight = (destination.y - source.y) / 2
+        departure = CGPoint(x: lane, y: source.y + min(abs(lane - source.x), halfHeight))
+        arrival = CGPoint(x: lane, y: destination.y - min(abs(destination.x - lane), halfHeight))
+        super.init()
+    }
+}
