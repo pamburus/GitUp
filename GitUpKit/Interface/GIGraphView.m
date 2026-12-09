@@ -93,7 +93,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 @implementation GIGraphView {
   NSDateFormatter* _dateFormatter;
   CGFloat _horizontalInset;
-  NSDictionary<NSNumber*, NSArray<NSArray<GINode*>*>*>* _compactTransitions;
+  NSDictionary<NSValue*, NSArray<NSValue*>*>* _compactSpans;
 }
 
 #pragma mark Initialization
@@ -129,7 +129,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 
   [_graph release];
   [_dateFormatter release];
-  [_compactTransitions release];
+  [_compactSpans release];
 
   [super dealloc];
 }
@@ -202,8 +202,8 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 #pragma mark - Properties
 
 - (void)_updateView {
-  [_compactTransitions release];
-  _compactTransitions = nil;
+  [_compactSpans release];
+  _compactSpans = nil;
   CGFloat titleSpacing = kTitleSpacing + kSpacingY;
   CGFloat titleWidth = 0;
   _horizontalInset = kSpacingX;
@@ -213,26 +213,7 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
       leftmost = MIN(leftmost, node.x);
     }
     _horizontalInset = 24 - (leftmost == CGFLOAT_MAX ? 0 : leftmost * kSpacingX);
-    // Index lane-changing edges by their open row spans. Drawing can then
-    // detect crowded crossing rows without scanning the complete history.
-    NSMutableDictionary<NSNumber*, NSMutableArray<NSArray<GINode*>*>*>* transitions = [NSMutableDictionary dictionary];
-    for (GILine* line in _graph.lines) {
-      for (NSUInteger i = 1; i < line.nodes.count; ++i) {
-        GINode* child = line.nodes[i - 1];
-        GINode* parent = line.nodes[i];
-        if (child.x == parent.x) {
-          continue;
-        }
-        NSArray<GINode*>* edge = @[ child, parent ];
-        for (NSUInteger row = child.layer.index; row < parent.layer.index; ++row) {
-          if (!transitions[@(row)]) {
-            transitions[@(row)] = [NSMutableArray array];
-          }
-          [transitions[@(row)] addObject:edge];
-        }
-      }
-    }
-    _compactTransitions = [transitions copy];
+    [self _updateCompactSpans];
     CGSize titleSize = _CompactTitleSize(_graph);
     titleSpacing = titleSize.height + 12;
     titleWidth = titleSize.width;
@@ -1092,6 +1073,139 @@ static CGFloat _CompactTangentSlope(CGPoint before, CGPoint point, CGPoint after
   return (after.x - before.x) / drop;
 }
 
+typedef struct {
+  CGPoint start, firstControl, secondControl, end;
+} GICompactCurve;
+
+static CGPoint _CompactGridPoint(GINode* node) {
+  return CGPointMake(node.x, node.layer.y);
+}
+
+static GICompactCurve _CompactCurve(NSArray<GINode*>* nodes, NSRange span) {
+  NSUInteger last = NSMaxRange(span);
+  CGPoint start = _CompactGridPoint(nodes[span.location]);
+  CGPoint end = _CompactGridPoint(nodes[last]);
+  CGFloat drop = end.y - start.y;
+  CGPoint before = span.location ? _CompactGridPoint(nodes[span.location - 1]) : CGPointMake(start.x, start.y - drop);
+  CGPoint after = last + 1 < nodes.count ? _CompactGridPoint(nodes[last + 1]) : CGPointMake(end.x, end.y + drop);
+  CGFloat entrySlope = _CompactTangentSlope(before, start, end);
+  CGFloat exitSlope = _CompactTangentSlope(start, end, after);
+  // A diagonal arrival makes the connection point distinct from the trunk.
+  if (!nodes[last].dummy && fabs(end.x - start.x) > 2) {
+    exitSlope = copysign(1, end.x - start.x);
+  }
+  CGFloat entry = drop / 2 / hypot(entrySlope, 1);
+  CGFloat exit = drop / 2 / hypot(exitSlope, 1);
+  return (GICompactCurve){ start, CGPointMake(start.x + entrySlope * entry, start.y + entry),
+                          CGPointMake(end.x - exitSlope * exit, end.y - exit), end };
+}
+
+static CGFloat _CompactCurveX(GICompactCurve curve, CGFloat row) {
+  CGFloat lower = 0, upper = 1;
+  for (NSUInteger iteration = 0; iteration < 18; ++iteration) {
+    CGFloat t = (lower + upper) / 2, u = 1 - t;
+    CGFloat y = u*u*u*curve.start.y + 3*u*u*t*curve.firstControl.y +
+                3*u*t*t*curve.secondControl.y + t*t*t*curve.end.y;
+    if (y < row) lower = t; else upper = t;
+  }
+  CGFloat t = (lower + upper) / 2, u = 1 - t;
+  return u*u*u*curve.start.x + 3*u*u*t*curve.firstControl.x +
+         3*u*t*t*curve.secondControl.x + t*t*t*curve.end.x;
+}
+
+static NSArray<NSValue*>* _CompactSpans(GILine* line, NSDictionary<NSNumber*, NSNumber*>* arrivals) {
+  NSArray<GINode*>* nodes = line.nodes;
+  NSMutableDictionary<NSNumber*, NSNumber*>* ends = [NSMutableDictionary dictionary];
+  for (NSNumber* end in arrivals) ends[arrivals[end]] = end;
+  NSMutableArray<NSValue*>* spans = [NSMutableArray array];
+  for (NSUInteger first = 0; first + 1 < nodes.count;) {
+    NSUInteger last = ends[@(first)] ? ends[@(first)].unsignedIntegerValue : first + 1;
+    while (nodes[last].dummy && last + 1 < nodes.count && nodes[first].x != nodes[last].x) {
+      CGPoint a = _CompactGridPoint(nodes[first]), b = _CompactGridPoint(nodes[last]), c = _CompactGridPoint(nodes[last + 1]);
+      if (fabs((b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x)) > kEpsilon || (b.x-a.x)*(c.x-b.x) <= 0) break;
+      ++last;
+    }
+    [spans addObject:[NSValue valueWithRange:NSMakeRange(first, last - first)]];
+    first = last;
+  }
+  return spans;
+}
+
+- (void)_updateCompactSpans {
+  NSMutableDictionary<NSValue*, NSMutableDictionary<NSNumber*, NSNumber*>*>* plans = [NSMutableDictionary dictionary];
+  for (GILine* line in _graph.lines) {
+    NSValue* key = [NSValue valueWithNonretainedObject:line];
+    NSMutableDictionary<NSNumber*, NSNumber*>* arrivals = [NSMutableDictionary dictionary];
+    NSArray<GINode*>* nodes = line.nodes;
+    for (NSUInteger end = 1; end < nodes.count; ++end) {
+      GINode* waiting = nodes[end - 1];
+      CGFloat width = fabs(nodes[end].x - waiting.x);
+      if (!waiting.dummy || width <= 2) continue;
+      NSUInteger first = end - 1;
+      while (first && nodes[first - 1].dummy && nodes[first - 1].x == waiting.x &&
+             nodes[end].layer.y - nodes[first - 1].layer.y <= ceil(width)) --first;
+      if (first + 1 < end) arrivals[@(end)] = @(first);
+    }
+    plans[key] = arrivals;
+  }
+  // Plan neighbours together. Their proposed curves, rather than their old
+  // vertical dummy tracks, determine whether a waiting row is actually free.
+  BOOL changed;
+  do {
+    changed = NO;
+    NSMutableDictionary<NSNumber*, NSMutableArray<NSArray*>*>* rows = [NSMutableDictionary dictionary];
+    for (GILine* line in _graph.lines) {
+      for (NSValue* value in _CompactSpans(line, plans[[NSValue valueWithNonretainedObject:line]])) {
+        GICompactCurve curve = _CompactCurve(line.nodes, value.rangeValue);
+        NSArray* record = @[ line, value, [NSValue valueWithBytes:&curve objCType:@encode(GICompactCurve)] ];
+        for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) {
+          if (!rows[@(row)]) rows[@(row)] = [NSMutableArray array];
+          [rows[@(row)] addObject:record];
+        }
+      }
+    }
+    for (GILine* line in _graph.lines) {
+      NSMutableDictionary<NSNumber*, NSNumber*>* arrivals = plans[[NSValue valueWithNonretainedObject:line]];
+      for (NSNumber* endValue in [arrivals.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSUInteger first = arrivals[endValue].unsignedIntegerValue, end = endValue.unsignedIntegerValue;
+        GICompactCurve curve = _CompactCurve(line.nodes, NSMakeRange(first, end - first));
+        NSMutableSet<NSArray*>* neighbours = [NSMutableSet set];
+        for (NSInteger row = floor(curve.start.y); row < ceil(curve.end.y); ++row) [neighbours addObjectsFromArray:rows[@(row)]];
+        BOOL blocked = NO;
+        for (NSArray* record in neighbours) {
+          GILine* otherLine = record[0];
+          if (otherLine == line) continue;
+          NSRange otherSpan = [record[1] rangeValue];
+          // Connections can converge at a shared commit without a collision.
+          if (line.nodes[end] == otherLine.nodes[otherSpan.location] || line.nodes[end] == otherLine.nodes[NSMaxRange(otherSpan)]) continue;
+          GICompactCurve other;
+          [record[2] getValue:&other size:sizeof(other)];
+          if (MAX(curve.start.x, curve.end.x) < MIN(other.start.x, other.end.x) - 0.1 ||
+              MAX(other.start.x, other.end.x) < MIN(curve.start.x, curve.end.x) - 0.1) continue;
+          CGFloat top = MAX(curve.start.y, other.start.y), bottom = MIN(curve.end.y, other.end.y);
+          CGFloat previous = 0;
+          for (CGFloat row = top; row <= bottom + kEpsilon; row += 0.125) {
+            CGFloat gap = _CompactCurveX(curve, row) - _CompactCurveX(other, row);
+            if (fabs(gap) < 0.1 || (row > top && previous * gap < 0)) { blocked = YES; break; }
+            previous = gap;
+          }
+          if (blocked) break;
+        }
+        if (blocked) {
+          if (first + 2 < end) arrivals[endValue] = @(first + 1); else [arrivals removeObjectForKey:endValue];
+          changed = YES;
+        }
+      }
+    }
+  } while (changed);
+  NSMutableDictionary<NSValue*, NSArray<NSValue*>*>* spans = [NSMutableDictionary dictionary];
+  for (GILine* line in _graph.lines) {
+    NSValue* key = [NSValue valueWithNonretainedObject:line];
+    spans[key] = _CompactSpans(line, plans[key]);
+  }
+  _compactSpans = [spans copy];
+}
+
 - (void)_drawCompactLine:(GILine*)line inContext:(CGContextRef)context clampedToRect:(CGRect)dirtyRect {
   NSArray* nodes = line.nodes;
   GINode* firstReal = _FirstRealNode(line);
@@ -1111,24 +1225,12 @@ static CGFloat _CompactTangentSlope(CGPoint before, CGPoint point, CGPoint after
   BOOL prefix = YES;
   BOOL mergePrefix = merge;
   NSColor* firstParentColor = firstReal.color;
-  for (NSUInteger i = 1; i < nodes.count; ++i) {
-    NSUInteger childIndex = i - 1;
+  for (NSValue* spanValue in _compactSpans[[NSValue valueWithNonretainedObject:line]]) {
+    NSRange span = spanValue.rangeValue;
+    NSUInteger childIndex = span.location;
+    NSUInteger i = NSMaxRange(span);
     GINode* child = nodes[childIndex];
     GINode* parent = nodes[i];
-    // Collinear dummy points are routing scaffolding, not separate bends.
-    // Draw their diagonal as one span so its handles scale with the full drop.
-    while (parent.dummy && i + 1 < nodes.count && child.x != parent.x) {
-      GINode* next = nodes[i + 1];
-      CGPoint a = [self positionForNode:child];
-      CGPoint b = [self positionForNode:parent];
-      CGPoint c = [self positionForNode:next];
-      CGFloat cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-      if (fabs(cross) > kEpsilon || (b.x - a.x) * (c.x - b.x) <= 0) {
-        break;
-      }
-      parent = next;
-      ++i;
-    }
     if (!child.dummy) {
       firstParentColor = child.color;
     }
@@ -1146,53 +1248,12 @@ static CGFloat _CompactTangentSlope(CGPoint before, CGPoint point, CGPoint after
       continue;
     }
     BOOL dashed = (line.virtual && prefix) || mergePrefix;
-    CGFloat drop = start.y - end.y;
-    CGPoint before = childIndex > 0 ? [self positionForNode:nodes[childIndex - 1]] : CGPointMake(start.x, start.y + drop);
-    CGPoint after = i + 1 < nodes.count ? [self positionForNode:nodes[i + 1]] : CGPointMake(end.x, end.y - drop);
-    CGFloat entrySlope = _CompactTangentSlope(before, start, end);
-    CGFloat exitSlope = _CompactTangentSlope(start, end, after);
-    CGFloat width = fabs(end.x - start.x);
-    // Direct commit edges share one cubic rule regardless of span or parent
-    // count. Intermediate bends are reserved for long waiting-lane arrivals.
-    BOOL clearWide = !dashed && (child.dummy || parent.dummy) && width > 2 * drop &&
-        child.commit.parents.count < 2 && parent.commit.parents.count < 2 &&
-        fabs(entrySlope) < kEpsilon && fabs(exitSlope) < kEpsilon;
-    for (NSUInteger row = child.layer.index; clearWide && row < parent.layer.index; ++row) {
-      for (NSArray<GINode*>* edge in _compactTransitions[@(row)]) {
-        GINode* otherChild = edge[0];
-        GINode* otherParent = edge[1];
-        if (otherChild == child && otherParent == parent) {
-          continue;
-        }
-        if (MAX(MIN(child.x, parent.x), MIN(otherChild.x, otherParent.x)) <
-            MIN(MAX(child.x, parent.x), MAX(otherChild.x, otherParent.x)) - kEpsilon) {
-          clearWide = NO;
-          break;
-        }
-      }
-    }
-    CGFloat handle = drop / 2;
+    // Use the same geometry for clearance planning and actual rendering.
+    GICompactCurve curve = _CompactCurve(nodes, span);
     CGContextBeginPath(context);
     CGContextMoveToPoint(context, start.x, start.y);
-    if (clearWide) {
-      // Two intermediate points give an isolated long connection a rounded
-      // departure and arrival, with a clear horizontal section between them.
-      CGFloat direction = end.x > start.x ? 1 : -1;
-      CGFloat radius = MIN(drop / 2, width / 4);
-      CGFloat middleY = (start.y + end.y) / 2;
-      CGPoint firstBend = CGPointMake(start.x + direction * radius, middleY);
-      CGPoint secondBend = CGPointMake(end.x - direction * radius, middleY);
-      CGContextAddCurveToPoint(context, start.x, start.y - handle,
-                              firstBend.x - direction * handle, firstBend.y, firstBend.x, firstBend.y);
-      CGContextAddLineToPoint(context, secondBend.x, secondBend.y);
-      CGContextAddCurveToPoint(context, secondBend.x + direction * handle, secondBend.y,
-                              end.x, end.y + handle, end.x, end.y);
-    } else {
-      CGFloat entryHandle = handle / hypot(entrySlope, 1);
-      CGFloat exitHandle = handle / hypot(exitSlope, 1);
-      CGContextAddCurveToPoint(context, start.x - entrySlope * entryHandle, start.y - entryHandle,
-                              end.x + exitSlope * exitHandle, end.y + exitHandle, end.x, end.y);
-    }
+    CGContextAddCurveToPoint(context, CONVERT_X(curve.firstControl.x), CONVERT_Y(_graph.size.height - curve.firstControl.y),
+                            CONVERT_X(curve.secondControl.x), CONVERT_Y(_graph.size.height - curve.secondControl.y), end.x, end.y);
     // A drawing line can continue into ancestry owned by another trunk.
     // Keep the most recent real child's color across dummy waiting rows;
     // their commit points ahead to the ancestor we have not reached yet.
