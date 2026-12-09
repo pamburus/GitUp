@@ -25,12 +25,6 @@
 #define COMMIT_SKIPPED(c) skipped[c.autoIncrementID]
 #define MAP_COMMIT_TO_NODE(c) _mapping[c.autoIncrementID]
 
-// Compact lanes are separated by at least half a cell. Ignore only numerical
-// noise, well below that spacing, when comparing calculated lane coordinates.
-static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
-  return fabs(a - b) < 0.000001;
-}
-
 @implementation GIGraph {
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
@@ -683,20 +677,7 @@ static BOOL _CompactCoordinatesEqual(CGFloat a, CGFloat b) {
                                                                   incomingLane:incoming];
     } else if (!line.branchMainLine) {
       GINode* child = line.nodes.firstObject;
-      NSNumber* sourceOwner = owners[@(child.commit.autoIncrementID)];
-      CGFloat source = sourceOwner ? sourceOwner.doubleValue : child.x;
-      // Preparation commits stay with the integration path that contains them.
-      NSNumber* incoming = [GICompactPathAnalysis incomingLaneIn:path owners:owners sourceLane:source];
-      if (!incoming && sourceOwner) {
-        // A side path may reach another trunk through ordinary first-parent
-        // commits, without containing an intermediate merge of its own.
-        GINode* attachment = line.nodes.lastObject;
-        NSNumber* ancestorOwner = owners[@(attachment.commit.autoIncrementID)];
-        if (ancestorOwner && !_CompactCoordinatesEqual(ancestorOwner.doubleValue, source)) {
-          incoming = ancestorOwner;
-        }
-      }
-      preference = [[GICompactLanePreference alloc] initWithSourceLane:source owned:sourceOwner != nil incomingLane:incoming];
+      preference = [[GICompactLanePreference alloc] initWithSidePath:line path:path owners:owners childLane:child.x];
     } else {
       preference = [[GICompactLanePreference alloc] initWithInitialLane:line.x];
     }

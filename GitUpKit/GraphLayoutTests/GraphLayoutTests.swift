@@ -15,6 +15,34 @@ struct GraphLayoutTests {
         return GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
     }
 
+    @Test("Swift side-path preferences retain endpoint fallback tolerance", arguments: [0.0, 0.0000005, 0.000002, -4.0])
+    func swiftSidePathPreferencePreservesEndpointFallback(offset: Double) throws {
+        try withGraph("r0 - a1(r0) - a2 - a3\nf0(r0) - f1 - f2\nm1(a3,f2)<main>", compact: false) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let side = try #require(graph.node(for: history.mockCommit(withName: "f2")))
+            let line = try #require((graph.lines as? [GILine])?.first {
+                !$0.isBranchMainLine && ($0.nodes.first as? GINode) === source && ($0.nodes as? [GINode])?.contains(side) == true
+            })
+            let attachment = try #require(line.nodes.last as? GINode)
+            let sourceCommit = try #require(source.commit)
+            let attachmentCommit = try #require(attachment.commit)
+            let owners: [NSNumber: NSNumber] = [NSNumber(value: sourceCommit.autoIncrementID): 5, NSNumber(value: attachmentCommit.autoIncrementID): NSNumber(value: 5 + offset)]
+            let preference = GICompactLanePreference(sidePath: line, path: [], owners: owners, childLane: 99)
+            #expect(preference.sourceLane == 5)
+            #expect(preference.spinOff == (abs(offset) < 0.000001))
+            if abs(offset) >= 0.000001 {
+                #expect(abs(Double(preference.preferredLane) - floor((10 + offset) / 2)) < 0.000001)
+            }
+            let unowned = GICompactLanePreference(sidePath: line, path: [], owners: [NSNumber(value: attachmentCommit.autoIncrementID): 1], childLane: 99)
+            #expect(unowned.sourceLane == 99 && unowned.preferredLane == 100 && !unowned.spinOff)
+            let sideCommit = try #require(side.commit)
+            var incomingOwners = owners
+            incomingOwners[NSNumber(value: sideCommit.autoIncrementID)] = 9
+            let incoming = GICompactLanePreference(sidePath: line, path: [source], owners: incomingOwners, childLane: 99)
+            #expect(incoming.preferredLane == 7 && !incoming.spinOff)
+        }
+    }
+
     @Test("Swift trunk waits retain initial and preceding real lanes")
     func swiftTrunkWaitsPreserveRealCommitLanes() throws {
         let notation = "r0 - r1 - r2<master>\ns0(r2) - s1<stable>\nd0(r2) - d1 - d2 - d3 - d4<develop>"
