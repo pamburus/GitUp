@@ -176,17 +176,16 @@ struct GraphLayoutTests {
                 !$0.isBranchMainLine && ($0.nodes.first as? GINode) === source && ($0.nodes as? [GINode])?.contains(first) == true
             })
             let nodes = try #require(graph.nodes as? [GINode])
-            var columns: [NSNumber: NSNumber] = [:]
             for node in nodes where !node.isDummy {
-                let commit = try #require(node.commit)
-                columns[NSNumber(value: commit.autoIncrementID)] = 0
+                node.setValue(0.0, forKey: "x")
             }
             let sourceCommit = try #require(source.commit)
             let firstCommit = try #require(first.commit)
             let rootCommit = try #require(root.commit)
-            columns[NSNumber(value: sourceCommit.autoIncrementID)] = NSNumber(value: width * direction)
+            source.setValue(width * direction, forKey: "x")
+            #expect(abs(source.x - width * direction) < 0.000001)
             let originalRow = first.layer.index
-            let plan = GICompactRowRelaxation(nodes: nodes, lines: [line], columns: columns)
+            let plan = GICompactRowRelaxation(nodes: nodes, lines: [line])
             let sourceRow = try #require(plan.minimumRows[NSNumber(value: sourceCommit.autoIncrementID)]).intValue
             let movedRow = try #require(plan.minimumRows[NSNumber(value: firstCommit.autoIncrementID)]).intValue
             #expect(plan.changed)
@@ -201,7 +200,8 @@ struct GraphLayoutTests {
                     if let parentRow = plan.minimumRows[NSNumber(value: parent.autoIncrementID)] { #expect(row < parentRow.intValue) }
                 }
             }
-            let unchanged = GICompactRowRelaxation(nodes: nodes, lines: [line], columns: columns.mapValues { _ in 0 })
+            source.setValue(0.0, forKey: "x")
+            let unchanged = GICompactRowRelaxation(nodes: nodes, lines: [line])
             #expect(!unchanged.changed)
         }
     }

@@ -461,11 +461,7 @@
 // Rebuild the dummy chains as well: hit testing and ancestor traversal rely on
 // every parent link advancing exactly one layer, even across a stretched bend.
 - (void)_relaxCompactCommitRows {
-  NSMutableDictionary<NSNumber*, NSNumber*>* columns = [NSMutableDictionary dictionary];
-  for (GINode* node in _nodes) {
-    if (!node.dummy) columns[@(node.commit.autoIncrementID)] = @(node.x);
-  }
-  GICompactRowRelaxation* relaxation = [[GICompactRowRelaxation alloc] initWithNodes:_nodes lines:_lines columns:columns];
+  GICompactRowRelaxation* relaxation = [[GICompactRowRelaxation alloc] initWithNodes:_nodes lines:_lines];
   if (!relaxation.changed) return;
   _compactMinimumRows = relaxation.minimumRows;
   memset(_mapping, 0, _history.nextAutoIncrementID * sizeof(GINode*));

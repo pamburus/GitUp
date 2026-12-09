@@ -18,6 +18,8 @@
 @class GCHistoryCommit, GILine, GILayer;
 
 @interface GINode : NSObject
+// Horizontal graph coordinate; mutation remains internal to layout.
+@property(nonatomic, readonly) CGFloat x;
 @property(nonatomic, readonly) GILayer* layer;  // NOT RETAINED
 @property(nonatomic, readonly) GILine* primaryLine;  // NOT RETAINED
 @property(nonatomic, readonly) GCHistoryCommit* commit;
