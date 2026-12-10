@@ -1701,6 +1701,58 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("One-sided parent bends keep their own lane through shared blank rows", arguments: [-1.0, 1.0], [2.0, 6.0, 12.0])
+    func oneSidedParentBendKeepsOwnLane(direction: Double, height: Double) throws {
+        try withGraph("a0 - a1 - a2 - a3<main>", compact: false) { graph, history in
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a0")))
+            let source = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            for case let node as GINode in graph.nodes { node.setValue(10.0, forKey: "x") }
+            parent.setValue(10 + direction * 2, forKey: "x")
+            parent.layer.setValue(source.layer.y + height, forKey: "y")
+            let planner = GICompactCurvePlanner(graph: graph)
+            let nodes = try #require(source.primaryLine.nodes as? [GINode])
+            let index = try #require(nodes.firstIndex { $0 === source })
+            let route = planner.curve(nodes: nodes, span: NSRange(location: index, length: 1))
+            #expect(abs(route.firstControl.x - source.x) < 0.001)
+            let bends = (route.segments.isEmpty ? [route] : route.segments).filter { abs($0.end.x - $0.start.x) > 0.001 }
+            #expect(bends.count == 1)
+            let bend = try #require(bends.first)
+            #expect(abs(bend.start.x - source.x) < 0.001)
+            #expect(abs(bend.end.x - parent.x) < 0.001)
+            #expect(abs((bend.end.y - bend.start.y) - 2) < 0.001)
+            if height > 2 {
+                #expect(abs(route.x(atRow: source.layer.y + (height - 2) / 2) - source.x) < 0.001)
+            }
+        }
+    }
+
+    @Test("Opposite-side fans retain diagonal departures inside blank rows", arguments: [-1.0, 1.0])
+    func oppositeSideFanKeepsDiagonalDeparture(direction: Double) throws {
+        try withGraph("r0 - a1(r0) - a2<main>\nf0(r0)\nm0(a2,f0) - m1<merge>", compact: false) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m0")))
+            let newer = try #require(graph.node(for: history.mockCommit(withName: "m1")))
+            let right = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let left = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            for case let node as GINode in graph.nodes { node.setValue(10 + direction * 2, forKey: "x") }
+            source.setValue(10.0, forKey: "x")
+            newer.setValue(10.0, forKey: "x")
+            left.setValue(10 - direction * 2, forKey: "x")
+            right.layer.setValue(source.layer.y + 8, forKey: "y")
+            let planner = GICompactCurvePlanner(graph: graph)
+            var checked = 0
+            for case let line as GILine in graph.lines {
+                let nodes = try #require(line.nodes as? [GINode])
+                guard let index = nodes.firstIndex(where: { $0 === source }), index + 1 < nodes.count else { continue }
+                let route = planner.curve(nodes: nodes, span: NSRange(location: index, length: 1))
+                let travel = nodes[index + 1].x - source.x
+                if abs(travel) < 0.001 { continue }
+                #expect((route.firstControl.x - source.x) * travel > 0)
+                checked += 1
+            }
+            #expect(checked == 2)
+        }
+    }
+
     @Test("Compound route clearance includes vertical waits and bend joins", arguments: [2.0, 8.0, 10.0])
     func compoundRouteClearanceIncludesJoins(row: Double) {
         let route = GICompactCurve.route(start: .zero, end: CGPoint(x: 4, y: 12), entryDiagonal: false, exitDiagonal: true)
@@ -1738,7 +1790,7 @@ struct GraphLayoutTests {
         }
     }
 
-    @Test("Compact renderer draws the same local waiting track used by clearance")
+    @Test("Compact renderer and clearance keep a one-sided bend on its own waiting track")
     func localWaitingTrackIsRendered() throws {
         try withGraph("a0 - a1 - a2<main>", compact: false) { graph, history in
             let root = try #require(graph.node(for: history.mockCommit(withName: "a0")))
@@ -1751,9 +1803,10 @@ struct GraphLayoutTests {
             let planner = GICompactCurvePlanner(graph: graph)
             let nodes = try #require(tip.primaryLine.nodes as? [GINode])
             let route = planner.curve(nodes: nodes, span: NSRange(location: 1, length: 1))
-            #expect(abs(route.x(atRow: 4) - 2) < 0.001)
+            #expect(abs(route.x(atRow: 4) - middle.x) < 0.001)
             let bitmap = try compactLineBitmap(line: tip.primaryLine, graph: graph) { _ in .red }
-            #expect(try compactPixel(bitmap, x: 92, y: 270) == [255, 0, 0, 255])
+            #expect(try compactPixel(bitmap, x: 32, y: 270) == [255, 0, 0, 255])
+            #expect(try compactPixel(bitmap, x: 92, y: 270)[3] == 0)
         }
     }
 
