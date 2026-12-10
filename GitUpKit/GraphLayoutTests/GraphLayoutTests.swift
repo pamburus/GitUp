@@ -38,6 +38,27 @@ struct GraphLayoutTests {
         #expect(abs((bend?.firstControl.y ?? 0) - (12 + 4 * fraction)) < 0.000001)
     }
 
+    @Test("Neighboring bends align both endpoints inside spare waits", arguments: [-1.0, 1.0])
+    func neighboringBendsAlignEndpoints(direction: Double) {
+        let starts = [CGPoint(x: direction * 53, y: 32), CGPoint(x: direction * 55, y: 109), CGPoint(x: direction * 57, y: 109)]
+        let ends = [CGPoint(x: direction * 73, y: 131), CGPoint(x: direction * 74, y: 131), CGPoint(x: direction * 75, y: 131)]
+        let original = zip(starts, ends).map { GICompactCurve.route(start: $0, end: $1, entryDiagonal: false, exitDiagonal: false) }
+        let aligned = GICompactCurve.alignedVerticalRoutes(original)
+        for (index, route) in aligned.enumerated() {
+            #expect(route.start == starts[index] && route.end == ends[index])
+            let bends = route.segments.filter { abs($0.end.x - $0.start.x) > 0.001 }
+            #expect(bends.count == 1)
+            guard let bend = bends.first else { continue }
+            #expect(abs(bend.start.y - (184 - direction * bend.end.x)) < 0.001)
+            #expect(abs(bend.end.y - (184 - direction * bend.start.x)) < 0.001)
+            #expect(abs(bend.end.y - bend.start.y - abs(bend.end.x - bend.start.x)) < 0.001)
+        }
+        for row in 109..<131 {
+            #expect(direction * (aligned[1].x(atRow: Double(row)) - aligned[0].x(atRow: Double(row))) > 0)
+            #expect(direction * (aligned[2].x(atRow: Double(row)) - aligned[1].x(atRow: Double(row))) > 0)
+        }
+    }
+
     @Test("Swift curves preserve endpoint handles and opposite-side fans", arguments: [-1.0, 1.0])
     func swiftCurveHandles(direction: Double) {
         let endpoint = GICompactCurve(start: .zero, end: CGPoint(x: direction * 2, y: 2), entryDiagonal: false, exitDiagonal: false)
@@ -1685,6 +1706,40 @@ struct GraphLayoutTests {
             paths.append("m\(branch)x0(\(prefix)\(length - 1),\(short)\(shortLength - 1))<parallel\(branch)>")
         }
         return paths.joined(separator: "\n")
+    }
+
+    @Test("Scratch merge corridors align without moving anchors", arguments: [-1.0, 1.0])
+    func scratchMergeCorridorsAlign(direction: Double) throws {
+        try withGraph(crossingTrunksNotation, virtual: true) { graph, _ in
+            let nodes = try #require(graph.nodes as? [GINode])
+            if direction < 0 {
+                for node in nodes { node.setValue(100 - node.x, forKey: "x") }
+            }
+            let planner = GICompactCurvePlanner(graph: graph)
+            var moved = 0
+            for case let line as GILine in graph.lines {
+                let path = try #require(line.nodes as? [GINode])
+                for value in planner.spans(for: line) {
+                    let span = value.rangeValue
+                    let first = path[span.location], last = path[NSMaxRange(span)]
+                    let route = planner.curve(nodes: path, span: span)
+                    #expect(route.start == CGPoint(x: first.x, y: first.layer.y))
+                    #expect(route.end == CGPoint(x: last.x, y: last.layer.y))
+                    for (a, b) in zip(route.segments, route.segments.dropFirst()) { #expect(a.end == b.start) }
+                    if abs(route.firstControl.x - route.start.x) < 0.001 && abs(route.secondControl.x - route.end.x) < 0.001,
+                       let bend = route.segments.first(where: { abs($0.end.x - $0.start.x) > 0.001 }),
+                       route.end.y - bend.end.y > 0.001 {
+                        moved += 1
+                        let saved = first.layer.y
+                        first.layer.setValue(saved - 0.25, forKey: "y")
+                        let refreshed = planner.curve(nodes: path, span: span)
+                        #expect(abs(refreshed.start.y - first.layer.y) < 0.000001)
+                        first.layer.setValue(saved, forKey: "y")
+                    }
+                }
+            }
+            #expect(moved > 1)
+        }
     }
 
     @Test("Projected ancestors widen a crowded corridor instead of crossing a trunk")

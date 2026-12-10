@@ -77,6 +77,11 @@ enum GICompactBendSpacing {
                 }
             }
         }
+        // Neighboring arrivals need room to stagger both bend endpoints, not
+        // just enough height for each individual width.
+        for constraint in planner.alignmentConstraints where constraint.end.y - constraint.start.y + 0.001 < constraint.distance {
+            constraints[Int(constraint.end.index), default: []].append((Int(constraint.start.index), constraint.distance))
+        }
         var rows = layers.map { $0.y }
         for index in rows.indices {
             if index > 0 {
