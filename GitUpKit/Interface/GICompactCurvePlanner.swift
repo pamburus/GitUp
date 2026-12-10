@@ -35,9 +35,11 @@ public final class GICompactCurvePlanner: NSObject {
         let end = point(lastNode)
         var entryDiagonal = !firstNode.isDummy && !endpoints.contains(ObjectIdentifier(firstNode))
         var exitDiagonal = !lastNode.isDummy && !endpoints.contains(ObjectIdentifier(lastNode))
-        // A 45-degree diagonal with collinear handles becomes a straight line.
-        // Join adjacent vertical tracks smoothly unless the dot fans both ways.
-        if abs(abs(end.x - start.x) - (end.y - start.y)) < 0.001 {
+        // Keep a one-sided connection on its vertical track when there is
+        // enough bend room, including extra blank rows shared with wider bends.
+        // A diagonal tangent here would also select an unnecessary middle lane.
+        // Opposite-side fans retain their diagonal departures and arrivals.
+        if end.y - start.y >= abs(end.x - start.x) - 0.001 {
             if connectionSides[ObjectIdentifier(firstNode)] != 3, span.location > 0,
                abs(nodes[span.location - 1].x - start.x) < 0.001 { entryDiagonal = false }
             if connectionSides[ObjectIdentifier(lastNode)] != 3, last + 1 < nodes.count,

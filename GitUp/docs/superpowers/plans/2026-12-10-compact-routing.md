@@ -148,3 +148,20 @@ All five scratch windows are open. Runtime local bend inspection found zero uneq
 The reported `parallel-02-000` is at row 68 and `trunk-000` at row 97, leaving 29 cells of bend room. Latest screenshots are `/tmp/gitup-layout-reproduction/<fixture>-spaced.png`. The pre-restoration app is preserved at `/tmp/gitup-layout-reproduction/GitUp-before-restoring-spacing.app` for comparison. The validated routing and spacing batch is ready to commit; scratch artifacts remain local.
 
 Remaining: broader intersection minimization and routing review, manual validation on the real examples, then adaptive staleness and finally measured algorithm optimization as specified above.
+
+### 2026-12-10 — Keep one-sided bends in their own lane (uncommitted)
+
+New user reports added to routing scope:
+
+- `stable-wide-fan`: `cee3219e093adf0507f96164d1a389d4cac4ede7` (`parallel-23-000`).
+- `stable-routing-mess`: `571c99366bc5a00f532f390c68669d7f4630d54f` (also `parallel-23-000`).
+
+Both were caused by the vertical-track join rule applying only to exactly 45-degree spans. Added blank rows made these spans taller, enabling diagonal tangents at the real point and selecting a compound route with an unnecessary intermediate lane. The rule now covers spans with enough vertical bend room, while opposite-side fans retain their diagonal tangents. Existing intentionally shallow-curve behavior stays covered by prior tests.
+
+- [x] Reproduce a sharp tangent and midpoint-lane detour in a scratch fixture; four tall mirrored cases fail before the fix, while exact 45-degree cases pass.
+- [x] Keep the route vertical in its original lane until a single local parent bend; retain blank rows and half-height handles.
+- [x] Add mirrored opposite-side fan coverage and update pixel coverage to assert the own lane is drawn and the unnecessary midpoint lane is empty.
+- [x] Verify both actual synthetic examples in the debugger: column 8 stays fixed from rows 27→51 (wide-fan) and 156→228 (routing-mess), followed by one 7×7 bend to the parent at column 1. No intermediate column 4.5 remains.
+- [x] Run all 248 graph layout tests and build/run Application; no warnings in touched Swift/test files. `git diff --check` passes.
+
+Screenshots: `/tmp/gitup-layout-reproduction/stable-wide-fan-own-lane.png` and `/tmp/gitup-layout-reproduction/stable-routing-mess-own-lane.png`. Changes remain uncommitted for review.
