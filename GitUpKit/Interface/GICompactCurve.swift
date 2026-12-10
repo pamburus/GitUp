@@ -7,10 +7,14 @@ public final class GICompactCurve: NSObject {
     public let firstControl: CGPoint
     public let secondControl: CGPoint
     public let end: CGPoint
+    /// A tall route can contain local bends joined by vertical waiting pieces.
+    /// An empty array denotes a single cubic, preserving the basic geometry API.
+    public let segments: [GICompactCurve]
 
     public init(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool) {
         self.start = start
         self.end = end
+        segments = []
         let drop = end.y - start.y
         let delta = end.x - start.x
         let direction: CGFloat = abs(delta) > 0.001 ? (delta < 0 ? -1 : 1) : 0
@@ -23,7 +27,52 @@ public final class GICompactCurve: NSObject {
         super.init()
     }
 
+    private init(first: GICompactCurve, between: [GICompactCurve] = [], last: GICompactCurve) {
+        start = first.start
+        firstControl = first.firstControl
+        secondControl = last.secondControl
+        end = last.end
+        segments = [first] + between + [last]
+        super.init()
+    }
+
+    /// Extra room belongs to vertical waits, not to longer diagonal handles.
+    /// Each local bend keeps a 1:1 width/height and the original half-height
+    /// handles. Clearance sampling and drawing consume the same pieces.
+    public static func route(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool) -> GICompactCurve {
+        let width = abs(end.x - start.x)
+        let height = end.y - start.y
+        guard width > 0.001, height - width > 0.001 else {
+            return GICompactCurve(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal)
+        }
+        if !entryDiagonal {
+            let corner = CGPoint(x: start.x, y: end.y - width)
+            return GICompactCurve(
+                first: GICompactCurve(start: start, end: corner, entryDiagonal: false, exitDiagonal: false),
+                last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: exitDiagonal))
+        }
+        if !exitDiagonal {
+            let corner = CGPoint(x: end.x, y: start.y + width)
+            return GICompactCurve(
+                first: GICompactCurve(start: start, end: corner, entryDiagonal: entryDiagonal, exitDiagonal: false),
+                last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: false))
+        }
+        // Keep diagonal tangents at both real dots by using two local bends
+        // and placing the spare vertical room on the intermediate lane.
+        let middleX = (start.x + end.x) / 2
+        let departure = CGPoint(x: middleX, y: start.y + width / 2)
+        let arrival = CGPoint(x: middleX, y: end.y - width / 2)
+        return GICompactCurve(
+            first: GICompactCurve(start: start, end: departure, entryDiagonal: true, exitDiagonal: false),
+            between: [GICompactCurve(start: departure, end: arrival, entryDiagonal: false, exitDiagonal: false)],
+            last: GICompactCurve(start: arrival, end: end, entryDiagonal: false, exitDiagonal: true))
+    }
+
     public func x(atRow row: CGFloat) -> CGFloat {
+        if !segments.isEmpty {
+            for segment in segments where row <= segment.end.y { return segment.x(atRow: row) }
+            return end.x
+        }
         if abs(start.x - end.x) < 0.001 || row <= start.y { return start.x }
         if row >= end.y { return end.x }
         var lower: CGFloat = 0

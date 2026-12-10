@@ -216,10 +216,26 @@ public final class GICompactLayout: NSObject {
             mutation.sortNodes(in: layer)
             for case let node as GINode in layer.nodes { maxX = max(maxX, node.x) }
         }
+        // Preserve the selected columns while providing blank rows for bends.
+        // Replanning can expose a different adjacent span after room is added.
+        // Positions increase monotonically with fixed columns; once every
+        // adjacent gap can hold the graph's width, no further room is needed.
+        while true {
+            let rows = autoreleasepool {
+                let planner = GICompactCurvePlanner(lines: lines, layers: layers)
+                return GICompactBendSpacing.rows(lines: lines, layers: layers, planner: planner)
+            }
+            var changed = false
+            for (layer, row) in zip(layers, rows) where row - layer.y > 0.001 {
+                mutation.place(layer: layer, row: row)
+                changed = true
+            }
+            if !changed { break }
+        }
         let ordered = branches.sorted {
             NSNumber(value: Double($0.tipNode?.x ?? 0)).compare(NSNumber(value: Double($1.tipNode?.x ?? 0))) == .orderedAscending
         }
-        return GICompactLayoutResult(size: CGSize(width: maxX, height: CGFloat(layers.count - 1)),
+        return GICompactLayoutResult(size: CGSize(width: maxX, height: layers.last?.y ?? 0),
                                      owningBranches: ownership.owningBranches, orderedBranches: ordered)
     }
 }

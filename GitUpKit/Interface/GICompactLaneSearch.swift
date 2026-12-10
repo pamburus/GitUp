@@ -62,8 +62,20 @@ public final class GICompactLaneSearch: NSObject {
             }
             distance += 1
             if candidate < lower || candidate > upper { continue }
+            if projectedTip && ancestorFan {
+                var between = min(source, candidate) + 1
+                while between < max(source, candidate) {
+                    // All nearer lanes were occupied. Widen the trunk corridor
+                    // rather than projecting this label across another history.
+                    if isTrunkLane(between) { return nil }
+                    between += 1
+                }
+            }
             var blocked = intersects(occupied, candidate, range)
-            if projectedTip && !relaxSideRoom {
+            // Ancestor projections belong next to their real history. Rejecting
+            // every lane crossed by a temporary connector can push the marker
+            // across all permanent trunks, creating many more intersections.
+            if projectedTip && !ancestorFan && !relaxSideRoom {
                 blocked = blocked || intersects(crossings, candidate, range)
             }
             if projectedLabelPadding && intersects(occupied, candidate - 1, NSRange(location: Int(titleRow), length: 1)) {

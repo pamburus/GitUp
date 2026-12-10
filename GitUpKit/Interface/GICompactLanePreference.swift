@@ -59,7 +59,18 @@ public final class GICompactLanePreference: NSObject {
         let nodes = line.nodes as? [GINode] ?? []
         let sourceOwner = nodes.first?.commit.flatMap { owners[NSNumber(value: $0.autoIncrementID)] }
         let source = sourceOwner.map { CGFloat($0.doubleValue) } ?? nodes.first?.x ?? 0
-        var incoming = GICompactPathAnalysis.incomingLane(in: path, owners: owners, sourceLane: source)
+        // A merge connector joins its direct second parent, even when its
+        // drawing line continues through that parent's older shared ancestry.
+        let destination = nodes.dropFirst().first { !$0.isDummy }
+        let parents = nodes.first?.commit?.parents as? [GCHistoryCommit] ?? []
+        let directParent = destination?.commit.flatMap { target in
+            parents.dropFirst().contains { $0.isEqual(to: target) } ? target : nil
+        }
+        var incoming = sourceOwner == nil ? nil : directParent.flatMap { owners[NSNumber(value: $0.autoIncrementID)] }
+        if let lane = incoming, abs(lane.doubleValue - source) < 0.000001 { incoming = nil }
+        if incoming == nil {
+            incoming = GICompactPathAnalysis.incomingLane(in: path, owners: owners, sourceLane: source)
+        }
         if incoming == nil, sourceOwner != nil,
            let ancestor = nodes.last?.commit,
            let ancestorOwner = owners[NSNumber(value: ancestor.autoIncrementID)],
