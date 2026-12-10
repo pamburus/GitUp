@@ -4,6 +4,26 @@ import Foundation
 /// while leaving real commit dots and unrelated branches clear.
 @objc(GICompactCurvePlanner)
 public final class GICompactCurvePlanner: NSObject {
+    private struct CurveKey: Hashable {
+        let first: ObjectIdentifier
+        let last: ObjectIdentifier
+    }
+
+    var alignmentConstraints: [(start: GILayer, end: GILayer, distance: CGFloat)] = []
+
+    private struct AlignedCurve {
+        let curve: GICompactCurve
+        let anchors: [GINode]
+        let positions: [CGPoint]
+
+        var matchesLayout: Bool {
+            zip(anchors, positions).allSatisfy { node, position in
+                abs(node.x - position.x) < 0.000001 && abs(node.layer.y - position.y) < 0.000001
+            }
+        }
+    }
+
+    private var alignedCurves: [CurveKey: AlignedCurve] = [:]
     private var endpoints: Set<ObjectIdentifier> = []
     private var connectionSides: [ObjectIdentifier: Int] = [:]
     private var plannedSpans: [ObjectIdentifier: [NSRange]] = [:]
@@ -31,6 +51,8 @@ public final class GICompactCurvePlanner: NSObject {
         let last = NSMaxRange(span)
         let firstNode = nodes[span.location]
         let lastNode = nodes[last]
+        let key = CurveKey(first: ObjectIdentifier(firstNode), last: ObjectIdentifier(lastNode))
+        if let aligned = alignedCurves[key], aligned.matchesLayout { return aligned.curve }
         let start = point(firstNode)
         let end = point(lastNode)
         var entryDiagonal = !firstNode.isDummy && !endpoints.contains(ObjectIdentifier(firstNode))
@@ -210,6 +232,92 @@ public final class GICompactCurvePlanner: NSObject {
         }
     }
 
+    private func alignBends(records: [Record], layers: [GILayer]) {
+        func key(_ record: Record) -> CurveKey {
+            let path = nodes(for: record.line)
+            return CurveKey(first: ObjectIdentifier(path[record.span.location]),
+                            last: ObjectIdentifier(path[NSMaxRange(record.span)]))
+        }
+        func current(_ record: Record) -> GICompactCurve {
+            if let aligned = alignedCurves[key(record)], aligned.matchesLayout { return aligned.curve }
+            return record.curve
+        }
+        var groups: [[Record]] = []
+        for record in records {
+            let curve = record.curve
+            let width = abs(curve.end.x - curve.start.x)
+            guard width > 1, curve.end.y - curve.start.y + 0.001 >= width,
+                  abs(curve.firstControl.x - curve.start.x) < 0.001,
+                  abs(curve.secondControl.x - curve.end.x) < 0.001 else { continue }
+            let direction: CGFloat = curve.end.x > curve.start.x ? 1 : -1
+            if let index = groups.firstIndex(where: { group in
+                guard let first = group.first,
+                      abs(first.curve.end.y - curve.end.y) < 0.001,
+                      direction * (first.curve.end.x - first.curve.start.x) > 0 else { return false }
+                var overlaps = false
+                for member in group {
+                    let other = member.curve
+                    if (curve.start.x - other.start.x) * (curve.end.x - other.end.x) < -0.001 { return false }
+                    overlaps = overlaps || max(min(curve.start.x, curve.end.x), min(other.start.x, other.end.x)) <
+                        min(max(curve.start.x, curve.end.x), max(other.start.x, other.end.x))
+                }
+                return overlaps
+            }) {
+                groups[index].append(record)
+            } else {
+                groups.append([record])
+            }
+        }
+        for group in groups where group.count > 1 {
+            let direction: CGFloat = group[0].curve.end.x > group[0].curve.start.x ? 1 : -1
+            let firstLane = group.map { direction * $0.curve.start.x }.min() ?? 0
+            let proposals = GICompactCurve.alignedVerticalRoutes(group.map(\.curve))
+            let proposedByKey = Dictionary(group.enumerated().map { (key($0.element), proposals[$0.offset]) }, uniquingKeysWith: { first, _ in first })
+            var valid = true
+            for (index, record) in group.enumerated() {
+                let proposed = proposals[index]
+                let original = current(record)
+                for layer in layers where layer.y > proposed.start.y && layer.y < proposed.end.y {
+                    let oldX = original.x(atRow: layer.y)
+                    let newX = proposed.x(atRow: layer.y)
+                    if (layer.nodes as? [GINode] ?? []).contains(where: {
+                        !$0.isDummy && abs($0.x - newX) < 0.25 && abs($0.x - oldX) >= 0.25
+                    }) { valid = false; break }
+                }
+                if !valid { break }
+                let path = nodes(for: record.line)
+                let first = path[record.span.location], last = path[NSMaxRange(record.span)]
+                for other in records where other.line !== record.line {
+                    let otherPath = nodes(for: other.line)
+                    let a = otherPath[other.span.location], b = otherPath[NSMaxRange(other.span)]
+                    if first === a || first === b || last === a || last === b { continue }
+                    let otherOriginal = current(other)
+                    let otherProposed = proposedByKey[key(other)] ?? otherOriginal
+                    if proposed.intersects(otherProposed) && !original.intersects(otherOriginal) {
+                        valid = false
+                        break
+                    }
+                }
+                if !valid { break }
+            }
+            if valid {
+                for record in group {
+                    let path = nodes(for: record.line)
+                    alignmentConstraints.append((path[record.span.location].layer, path[NSMaxRange(record.span)].layer,
+                                                 ceil(direction * record.curve.end.x - firstLane)))
+                }
+                let anchors = group.flatMap { record -> [GINode] in
+                    let path = nodes(for: record.line)
+                    return [path[record.span.location], path[NSMaxRange(record.span)]]
+                }
+                let positions = anchors.map(point)
+                for (index, record) in group.enumerated() {
+                    alignedCurves[key(record)] = AlignedCurve(curve: proposals[index], anchors: anchors, positions: positions)
+                }
+            }
+        }
+    }
+
     private func plan(lines: [GILine], layers: [GILayer]) {
         var plans: [ObjectIdentifier: [Int: NSRange]] = [:]
         for line in lines { plans[ObjectIdentifier(line)] = initialArrivals(nodes: nodes(for: line)) }
@@ -311,5 +419,6 @@ public final class GICompactCurvePlanner: NSObject {
         for line in lines {
             plannedSpans[ObjectIdentifier(line)] = spans(nodes: nodes(for: line), arrivals: plans[ObjectIdentifier(line)] ?? [:])
         }
+        alignBends(records: lines.flatMap { recordsByLine[ObjectIdentifier($0)] ?? [] }, layers: layers)
     }
 }

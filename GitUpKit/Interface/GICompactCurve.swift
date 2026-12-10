@@ -89,6 +89,39 @@ public final class GICompactCurve: NSObject {
             last: GICompactCurve(start: arrival, end: end, entryDiagonal: false, exitDiagonal: true, verticalHandleFraction: verticalHandleFraction))
     }
 
+    /// Move both bend endpoints inside their straight waits so neighboring
+    /// routes share a diagonal corridor, without moving the route's anchors.
+    public static func alignedVerticalRoutes(_ routes: [GICompactCurve]) -> [GICompactCurve] {
+        guard routes.count > 1, let first = routes.first else { return routes }
+        let direction: CGFloat = first.end.x > first.start.x ? 1 : -1
+        var lower = -CGFloat.infinity
+        var upper = CGFloat.infinity
+        for route in routes {
+            let width = direction * (route.end.x - route.start.x)
+            guard width > 0.001, route.end.y - route.start.y + 0.001 >= width,
+                  abs(route.firstControl.x - route.start.x) < 0.001,
+                  abs(route.secondControl.x - route.end.x) < 0.001 else { return routes }
+            lower = max(lower, route.start.y + direction * route.end.x)
+            upper = min(upper, route.end.y + direction * route.start.x)
+        }
+        guard upper >= lower else { return routes }
+        return routes.map { route in
+            let bendStart = CGPoint(x: route.start.x, y: max(route.start.y, upper - direction * route.end.x))
+            let bendEnd = CGPoint(x: route.end.x, y: min(route.end.y, upper - direction * route.start.x))
+            var pieces: [GICompactCurve] = []
+            if bendStart.y - route.start.y > 0 {
+                pieces.append(GICompactCurve(start: route.start, end: bendStart, entryDiagonal: false, exitDiagonal: false))
+            }
+            pieces.append(GICompactCurve(start: bendStart, end: bendEnd, entryDiagonal: false, exitDiagonal: false))
+            if route.end.y - bendEnd.y > 0 {
+                pieces.append(GICompactCurve(start: bendEnd, end: route.end, entryDiagonal: false, exitDiagonal: false))
+            }
+            guard let first = pieces.first, let last = pieces.last else { return route }
+            if pieces.count == 1 { return first }
+            return GICompactCurve(first: first, between: Array(pieces.dropFirst().dropLast()), last: last)
+        }
+    }
+
     public func x(atRow row: CGFloat) -> CGFloat {
         if !segments.isEmpty {
             for segment in segments where row <= segment.end.y { return segment.x(atRow: row) }
