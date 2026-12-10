@@ -293,7 +293,9 @@ public final class GICompactPathPlacement: NSObject {
         var reachedTrunk = false
         var sharedLane: NSNumber = 0
         for (index, node) in nodes.enumerated() {
-            if satellite && !node.isDummy && (reachedTrunk || node === attachment) {
+            let owned = node.commit.flatMap { owners[NSNumber(value: $0.autoIncrementID)] } != nil
+            let joinsOwnedHistory = !satellite && !line.isBranchMainLine && index > 0 && owned
+            if !node.isDummy && (reachedTrunk || (satellite && node === attachment) || joinsOwnedHistory) {
                 reachedTrunk = true
                 sharedLane = NSNumber(value: Double(node.x))
             }
@@ -303,7 +305,6 @@ public final class GICompactPathPlacement: NSObject {
                 }
                 continue
             }
-            let owned = node.commit.flatMap { owners[NSNumber(value: $0.autoIncrementID)] } != nil
             if node.primaryLine === line && (node.isDummy || !owned) {
                 path.append(node)
             }

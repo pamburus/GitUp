@@ -58,7 +58,7 @@ struct GraphLayoutTests {
             let expected = [
                 "0:1,1:1",
                 "0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1|0:7,7:1",
-                "0:11,11:2|0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1|0:2,2:1,3:1,4:1,5:7,12:1|0:1,1:1|0:1",
+                "0:11,11:2|0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1|0:1,1:1,2:1,3:1,4:1,5:7,12:1|0:1,1:1|0:1",
                 "0:1,1:1,2:1,3:1,4:1,5:1|0:1,1:1,2:2|0:1,1:3,4:1"
             ]
             #expect(signature == expected[fixture])
@@ -321,14 +321,15 @@ struct GraphLayoutTests {
             let originalNodes = nodes.map { $0.x }
             let originalLines = lines.map { $0.x }
             let originalSize = graph.size
-            // Baselines captured from the Objective-C coordinator before switching.
+            // Column baselines from the original coordinator; the crowded
+            // fixture now reserves one additional row for its local bend.
             let expectedNodes: [CGFloat]
             let expectedLines: [CGFloat]
             let expectedSize: CGSize
             if notation.hasPrefix("r0") {
                 expectedNodes = [4, 2, 1, 4, 2, 1, 3, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 2]
                 expectedLines = [4, 2, 1, 1, 3, 0]
-                expectedSize = CGSize(width: 4, height: 11)
+                expectedSize = CGSize(width: 4, height: 12)
             } else if notation.contains("origin/topic") {
                 expectedNodes = [2, 1, 3, 2, 1, 3, 2, 1, 3, 2, 1, 3, 3, 1, 3, 3]
                 expectedLines = [2, 1, 3]
@@ -1604,6 +1605,221 @@ struct GraphLayoutTests {
             }
             let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: 33)))
             #expect(try x("a30", graph, history) < x("b10", graph, history))
+        }
+    }
+
+    @Test("Merge corridors use the direct parent rather than older shared ancestry", arguments: [-1.0, 1.0])
+    func mergeCorridorFollowsDirectParent(direction: Double) throws {
+        try withGraph("r0 - a1(r0) - a2 - a3<main>\nf0(r0) - f1<topic>\nm0(a3,f1)<merge>", compact: false) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m0")))
+            let destination = try #require(graph.node(for: history.mockCommit(withName: "f1")))
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let line = try #require((graph.lines as? [GILine])?.first {
+                !$0.isBranchMainLine && ($0.nodes.first as? GINode) === source &&
+                ($0.nodes as? [GINode])?.contains(destination) == true
+            })
+            let owners = Dictionary(uniqueKeysWithValues: [(source, 10.0), (destination, 10 + direction * 8), (root, 10 - direction * 4)].map {
+                (NSNumber(value: $0.0.commit.autoIncrementID), NSNumber(value: $0.1))
+            })
+            let placement = GICompactPathPlacement(line: line, owners: owners, satellite: false, attachment: nil)
+            let routeNodes = try #require(line.nodes as? [GINode])
+            let destinationIndex = try #require(routeNodes.firstIndex { $0 === destination })
+            #expect(placement.path.allSatisfy { node in routeNodes[..<destinationIndex].contains(node) })
+            let olderWaits = routeNodes.enumerated().filter { $0.offset > destinationIndex && $0.element.isDummy && $0.element.primaryLine === line }
+            #expect(!olderWaits.isEmpty)
+            for (index, node) in olderWaits {
+                let preceding = try #require(routeNodes[..<index].last { !$0.isDummy })
+                #expect(placement.sharedWaitLanes[NSNumber(value: index)] == NSNumber(value: Double(preceding.x)))
+                #expect(!placement.path.contains(node))
+            }
+            let preference = GICompactLanePreference(sidePath: line, path: placement.path, owners: owners)
+            #expect(preference.lowerBound > min(10, 10 + direction * 8))
+            #expect(preference.upperBound < max(10, 10 + direction * 8))
+            #expect(preference.preferredLane > min(10, 10 + direction * 8))
+            #expect(preference.preferredLane < max(10, 10 + direction * 8))
+        }
+    }
+
+    // Synthetic topology from stable-minimal; never reads an external repository.
+    private var crossingTrunksNotation: String {
+        var paths = ["r0" + (1..<20).map { " - a\($0)" + ($0 == 1 ? "(r0)" : "") + ([2: "<stable>", 3: "<archive0>", 4: "<archive1>", 19: "<develop>"][$0] ?? "") }.joined()]
+        for branch in 0..<8 {
+            let prefix = ["pa", "pb", "pc", "pd", "pe", "pf", "pg", "ph"][branch]
+            let short = ["sa", "sb", "sc", "sd", "se", "sf", "sg", "sh"][branch]
+            let length = 22 + branch % 3
+            paths.append("\(prefix)0(r0)" + (1..<length).map { " - \(prefix)\($0)" }.joined())
+            let shortLength = 10 + branch % 3
+            paths.append("\(short)0(r0)" + (1..<shortLength).map { " - \(short)\($0)" }.joined() + "<short\(branch)>")
+            paths.append("m\(branch)x0(\(prefix)\(length - 1),\(short)\(shortLength - 1))<parallel\(branch)>")
+        }
+        return paths.joined(separator: "\n")
+    }
+
+    @Test("Projected ancestors widen a crowded corridor instead of crossing a trunk")
+    func projectedAncestorRetriesBeforeCrossingTrunk() {
+        let preference = GICompactLanePreference(satelliteSourceLane: 20, trunkLane: 20, trunkOrigin: 4,
+                                                ancestorFan: true, projectedLabelPadding: false, incomingLane: nil)
+        let occupied: NSDictionary = [17: NSIndexSet(index: 10), 18: NSIndexSet(index: 10), 19: NSIndexSet(index: 10)]
+        let narrow = laneSearch(preference, fan: true, trunks: 5, origin: 4, spacing: 4)
+        #expect(narrow.findLane(in: NSRange(location: 10, length: 1), occupied: occupied, crossings: [:],
+                               projectedTip: true, projectedLabelPadding: false, titleRow: 10,
+                               siblingRoom: nil, excludeTrunks: true) == nil)
+        let wider = laneSearch(preference, fan: true, trunks: 3, origin: 4, spacing: 8)
+        #expect(wider.findLane(in: NSRange(location: 10, length: 1), occupied: occupied, crossings: [:],
+                              projectedTip: true, projectedLabelPadding: false, titleRow: 10,
+                              siblingRoom: nil, excludeTrunks: true) == 16)
+    }
+
+    @Test("Crossing trunks insert enough blank space for adjacent bends")
+    func crossingTrunksHaveBendRoom() throws {
+        try withGraph(crossingTrunksNotation, virtual: true) { graph, history in
+            let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
+            let child = try #require(graph.node(for: history.mockCommit(withName: "pc0")))
+            let lines = try #require(graph.lines as? [GILine])
+            let planner = GICompactCurvePlanner(graph: graph)
+            var maximumWidth: CGFloat = 1
+            for line in lines {
+                let nodes = try #require(line.nodes as? [GINode])
+                for value in planner.spans(for: line) {
+                    let span = value.rangeValue
+                    let a = nodes[span.location], b = nodes[NSMaxRange(span)]
+                    let width = abs(b.x - a.x)
+                    #expect(b.layer.y - a.layer.y + 0.001 >= width,
+                            "Insufficient room between adjacent route points: \(width) columns")
+                    if b === root { maximumWidth = max(maximumWidth, width) }
+                }
+            }
+            #expect(maximumWidth > 2)
+            #expect(root.layer.y - child.layer.y + 0.001 >= maximumWidth)
+            #expect(abs(graph.size.height - root.layer.y) < 0.001)
+            for node in graph.nodes as? [GINode] ?? [] {
+                for index in 0..<node.parentCount {
+                    let parent = try #require(node.parent(at: index))
+                    #expect(parent.layer.index == node.layer.index + 1)
+                }
+            }
+        }
+    }
+
+    @Test("Compound route clearance includes vertical waits and bend joins", arguments: [2.0, 8.0, 10.0])
+    func compoundRouteClearanceIncludesJoins(row: Double) {
+        let route = GICompactCurve.route(start: .zero, end: CGPoint(x: 4, y: 12), entryDiagonal: false, exitDiagonal: true)
+        let x = route.x(atRow: row)
+        let crossing = GICompactCurve(start: CGPoint(x: x - 2, y: row - 0.5), end: CGPoint(x: x + 2, y: row + 0.5), entryDiagonal: false, exitDiagonal: false)
+        let separate = GICompactCurve(start: CGPoint(x: 20, y: row - 0.5), end: CGPoint(x: 20, y: row + 0.5), entryDiagonal: false, exitDiagonal: false)
+        #expect(route.intersects(crossing))
+        #expect(crossing.intersects(route))
+        #expect(!route.intersects(separate))
+        #expect(!separate.intersects(route))
+    }
+
+    @Test("Tall routes keep local bend proportions and endpoint tangents", arguments: [-1.0, 1.0], [0, 1, 2, 3])
+    func tallRoutesPreserveLocalHandles(direction: Double, tangents: Int) {
+        let start = CGPoint(x: 6, y: 3)
+        let end = CGPoint(x: 6 + direction * 4, y: 19)
+        let entry = tangents & 1 != 0
+        let exit = tangents & 2 != 0
+        let route = GICompactCurve.route(start: start, end: end, entryDiagonal: entry, exitDiagonal: exit)
+        #expect(route.start == start && route.end == end)
+        #expect(route.segments.count == (entry && exit ? 3 : 2))
+        for segment in route.segments {
+            let height = segment.end.y - segment.start.y
+            let width = abs(segment.end.x - segment.start.x)
+            if width > 0.001 { #expect(abs(height - width) < 0.001) }
+            #expect(abs(hypot(segment.firstControl.x - segment.start.x, segment.firstControl.y - segment.start.y) - height / 2) < 0.001)
+            #expect(abs(hypot(segment.end.x - segment.secondControl.x, segment.end.y - segment.secondControl.y) - height / 2) < 0.001)
+        }
+        #expect(abs((route.firstControl.x - start.x) / (route.firstControl.y - start.y) - (entry ? direction : 0)) < 0.001)
+        #expect(abs((end.x - route.secondControl.x) / (end.y - route.secondControl.y) - (exit ? direction : 0)) < 0.001)
+        for (a, b) in zip(route.segments, route.segments.dropFirst()) {
+            #expect(a.end == b.start)
+            #expect(abs(a.end.x - a.secondControl.x) < 0.001)
+            #expect(abs(b.firstControl.x - b.start.x) < 0.001)
+        }
+    }
+
+    @Test("Compact renderer draws the same local waiting track used by clearance")
+    func localWaitingTrackIsRendered() throws {
+        try withGraph("a0 - a1 - a2<main>", compact: false) { graph, history in
+            let root = try #require(graph.node(for: history.mockCommit(withName: "a0")))
+            let middle = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            tip.setValue(0.0, forKey: "x")
+            middle.setValue(0.0, forKey: "x")
+            root.setValue(4.0, forKey: "x")
+            root.layer.setValue(12.0, forKey: "y")
+            let planner = GICompactCurvePlanner(graph: graph)
+            let nodes = try #require(tip.primaryLine.nodes as? [GINode])
+            let route = planner.curve(nodes: nodes, span: NSRange(location: 1, length: 1))
+            #expect(abs(route.x(atRow: 4) - 2) < 0.001)
+            let bitmap = try compactLineBitmap(line: tip.primaryLine, graph: graph) { _ in .red }
+            #expect(try compactPixel(bitmap, x: 92, y: 270) == [255, 0, 0, 255])
+        }
+    }
+
+    @Test("Narrow bends inside shared blank rows do not reverse", arguments: [-1.0, 1.0])
+    func narrowBendsStayMonotoneInSharedRows(direction: Double) throws {
+        try withGraph(crossingTrunksNotation, virtual: true) { graph, _ in
+            for case let node as GINode in graph.nodes { node.setValue(40 + direction * node.x, forKey: "x") }
+            let planner = GICompactCurvePlanner(graph: graph)
+            for case let line as GILine in graph.lines {
+                let nodes = try #require(line.nodes as? [GINode])
+                for value in planner.spans(for: line) {
+                    let curve = planner.curve(nodes: nodes, span: value.rangeValue)
+                    let delta = curve.end.x - curve.start.x
+                    if abs(delta) < 0.001 { continue }
+                    let travel: CGFloat = delta < 0 ? -1 : 1
+                    var previous = curve.start.x
+                    for sample in 1...16 {
+                        let row = curve.start.y + (curve.end.y - curve.start.y) * CGFloat(sample) / 16
+                        let x = curve.x(atRow: row)
+                        #expect(travel * (x - previous) >= -0.001)
+                        #expect(x >= min(curve.start.x, curve.end.x) - 0.001)
+                        #expect(x <= max(curve.start.x, curve.end.x) + 0.001)
+                        previous = x
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Viewport focus survives blank rows reserved for bends")
+    func viewportFocusSurvivesBendSpacing() throws {
+        try withGraph(crossingTrunksNotation, virtual: true) { graph, _ in
+            let layers = try #require(graph.layers as? [GILayer])
+            let gap = try #require(zip(layers, layers.dropFirst()).first { $0.1.y - $0.0.y > 2 })
+            let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+            let view = GIGraphView(frame: .zero)
+            scroll.documentView = view
+            view.graph = graph
+            let upper = view.position(for: gap.0)
+            let lower = view.position(for: gap.1)
+            let middle = (upper + lower) / 2
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: middle - scroll.contentView.bounds.height / 2))
+            #expect(view.findLayer(atPosition: middle) == nil)
+            let focused = try #require(view.focusedNode)
+            #expect(focused.layer === gap.0 || focused.layer === gap.1)
+            for fraction in [0.25, 0.75] {
+                let y = lower + (upper - lower) * fraction
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: y - scroll.contentView.bounds.height / 2))
+                let nearest = try #require(view.focusedNode)
+                #expect(nearest.layer === (fraction < 0.5 ? gap.1 : gap.0))
+            }
+        }
+    }
+
+    @Test("Projected stable marker does not cross unrelated permanent histories")
+    func stableMarkerStaysBesideHistory() throws {
+        try withGraph(crossingTrunksNotation, virtual: true) { graph, history in
+            let reference = try #require(history.historyLocalBranch(withName: "stable"))
+            let real = try #require(graph.node(for: reference.tipCommit))
+            let branch = try #require((graph.branches as? [GIBranch])?.first { ($0.localBranches as? [GCHistoryLocalBranch] ?? []).contains(reference) })
+            let marker = try #require(branch.tipNode)
+            let between = (graph.nodes as? [GINode] ?? []).filter {
+                !$0.isDummy && $0 !== real && $0.layer === real.layer &&
+                $0.x > min(marker.x, real.x) && $0.x < max(marker.x, real.x)
+            }
+            #expect(between.isEmpty, "Stable projection crosses \(between.count) unrelated histories")
         }
     }
 

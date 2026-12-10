@@ -9,14 +9,17 @@ public final class GICompactCurvePlanner: NSObject {
     private var plannedSpans: [ObjectIdentifier: [NSRange]] = [:]
     private let lineNodes: [ObjectIdentifier: [GINode]]
 
-    @objc public init(graph: GIGraph) {
-        let lines = graph.lines as? [GILine] ?? []
+    @objc public convenience init(graph: GIGraph) {
+        self.init(lines: graph.lines as? [GILine] ?? [], layers: graph.layers as? [GILayer] ?? [])
+    }
+
+    public init(lines: [GILine], layers: [GILayer]) {
         lineNodes = Dictionary(uniqueKeysWithValues: lines.map {
             (ObjectIdentifier($0), $0.nodes as? [GINode] ?? [])
         })
         super.init()
         classify(lines: lines)
-        plan(lines: lines, layers: graph.layers as? [GILayer] ?? [])
+        plan(lines: lines, layers: layers)
     }
 
     @objc public func spans(for line: GILine) -> [NSValue] {
@@ -40,7 +43,7 @@ public final class GICompactCurvePlanner: NSObject {
             if connectionSides[ObjectIdentifier(lastNode)] != 3, last + 1 < nodes.count,
                abs(nodes[last + 1].x - end.x) < 0.001 { exitDiagonal = false }
         }
-        return GICompactCurve(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal)
+        return GICompactCurve.route(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal)
     }
 
     private func point(_ node: GINode) -> CGPoint {

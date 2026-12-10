@@ -40,7 +40,9 @@ public final class GICompactLineRenderer: NSObject {
             let curve = planner.curve(nodes: nodes, span: span)
             context.beginPath()
             context.move(to: start)
-            context.addCurve(to: end, control1: position(curve.firstControl), control2: position(curve.secondControl))
+            for segment in curve.segments.isEmpty ? [curve] : curve.segments {
+                context.addCurve(to: position(segment.end), control1: position(segment.firstControl), control2: position(segment.secondControl))
+            }
             // A drawing line may continue into another trunk. Dummy waits keep
             // the most recent real child's color, rather than their ancestor's.
             let color = mergePrefix ? incoming.map(colorForNode) ?? firstParentColor : firstParentColor

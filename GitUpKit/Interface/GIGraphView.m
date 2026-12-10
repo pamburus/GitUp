@@ -263,11 +263,18 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
       return closest ? lastLayer : nil;
     }
 
+    GILayer* nearestLayer = nil;
+    CGFloat nearestDistance = CGFLOAT_MAX;
     NSRange range = NSMakeRange(0, layers.count);
     while (range.length) {
       NSUInteger index = range.location + range.length / 2;
       GILayer* layer = layers[index];
       CGFloat y = CONVERT_Y(offset - layer.y);
+      CGFloat distance = fabs(position - y);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestLayer = layer;
+      }
       if (position > y + kSpacingY / 2) {
         range = NSMakeRange(range.location, index - range.location);
       } else if (position < y - kSpacingY / 2) {
@@ -279,6 +286,10 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
         return layer;
       }
     }
+    // Compact bends may reserve several blank visual rows between layers.
+    // Exact hit testing stays empty there, while viewport focus needs the
+    // nearest actual layer to preserve the user's position across relayouts.
+    if (closest) return nearestLayer;
   }
   return nil;
 }

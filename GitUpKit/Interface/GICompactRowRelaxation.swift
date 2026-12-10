@@ -60,3 +60,32 @@ public final class GICompactRowRelaxation: NSObject {
         super.init()
     }
 }
+
+/// Allocates enough vertical room for each adjacent bend while preserving row
+/// order and topology. Concurrent bends share the same added blank interval.
+enum GICompactBendSpacing {
+    static func rows(lines: [GILine], layers: [GILayer], planner: GICompactCurvePlanner) -> [CGFloat] {
+        var constraints: [Int: [(Int, CGFloat)]] = [:]
+        for line in lines {
+            let nodes = line.nodes as? [GINode] ?? []
+            for value in planner.spans(for: line) {
+                let span = value.rangeValue
+                let first = nodes[span.location], last = nodes[NSMaxRange(span)]
+                let width = ceil(abs(last.x - first.x))
+                if last.layer.y - first.layer.y + 0.001 < width {
+                    constraints[Int(last.layer.index), default: []].append((Int(first.layer.index), width))
+                }
+            }
+        }
+        var rows = layers.map { $0.y }
+        for index in rows.indices {
+            if index > 0 {
+                rows[index] = max(rows[index], rows[index - 1] + layers[index].y - layers[index - 1].y)
+            }
+            for (start, distance) in constraints[index] ?? [] {
+                rows[index] = max(rows[index], rows[start] + distance)
+            }
+        }
+        return rows
+    }
+}
