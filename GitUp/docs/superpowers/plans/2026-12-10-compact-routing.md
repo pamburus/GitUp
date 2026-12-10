@@ -165,3 +165,48 @@ Both were caused by the vertical-track join rule applying only to exactly 45-deg
 - [x] Run all 248 graph layout tests and build/run Application; no warnings in touched Swift/test files. `git diff --check` passes.
 
 Screenshots: `/tmp/gitup-layout-reproduction/stable-wide-fan-own-lane.png` and `/tmp/gitup-layout-reproduction/stable-routing-mess-own-lane.png`. Changes remain uncommitted for review.
+
+### 2026-12-10 — Proportional angled tangents (uncommitted)
+
+The own-lane fix above was committed as `5f57528`. New report: the line to `74f804f3dcf2f9ebfc5525ebc728f736cfbad889` (`trunk-003`) in `stable-wide-fan` appears to intersect neighboring lines. The user requested replacing fixed 45-degree tangents everywhere, then clarified that the angle should follow the enclosing rectangle's diagonal.
+
+- [x] Replace the fixed direction in the shared `GICompactCurve` initializer with the normalized vector between the local bend endpoints. Rendering and clearance use this same constructor, including compound-route pieces. Preserve half-local-height handle lengths, required vertical tangents, extra rows, and local waiting segments.
+- [x] Add pure mirrored rectangle tests across narrow and wide aspect ratios and all four tangent combinations; the new tests fail against the old implementation, including control points escaping narrow rectangles. Update pixel expectations and position the clearance-test obstacle on the new curve.
+- [x] Search compact rendering/planning for other fixed tangent implementations. No other constructor exists. Remaining 45-degree title rotations are unrelated. Leave the conservative merge-prefix aspect-ratio eligibility heuristic unchanged: it selects routes rather than constructing tangents.
+- [x] Run all 254 graph layout tests; Application builds/runs with no curve compiler warnings. Independent read-only review found no Important/Critical issue.
+- [ ] Resolve the reported example's rectangle interpretation: debugger inspection shows its current incoming local bend is `(25,13)` → `(32,20)`, already 7×7, so the diagonal rule leaves its 45-degree arrival unchanged. Sampling against all neighboring routes over this span found no proper crossing in the current build. Do not claim that the specific reported crossing is fixed. The full connection includes a preceding vertical wait, which would produce a different aspect ratio if included in the tangent calculation; clarification requested.
+
+Before image: `/tmp/gitup-layout-reproduction/stable-wide-fan-before-proportional.png`. Current sampled geometry: `/tmp/gitup-layout-reproduction/fan-proportional-curves.json`. Keep real repositories out of retained tests.
+
+### 2026-12-10 — Final resolved rectangles (supersedes the pending interpretation above)
+
+The user identified the intended connection as `81237f01cc0bb634cdf83b4acf265395b78d7a83` → `60d17a07d99bb732c6d3a54fd2462f967da4a2ee`, rather than the dashed archive connection inspected earlier. Its final endpoints are `(32,22)` and `(1,58)`: **31×36**. A same-lane dummy wait at row 27 previously hid the first five rows from the tangent calculation. The user requires calculating angles after all waiting sections and layout are resolved.
+
+- [x] Resolve each bend's enclosing connection through same-lane dummy waits, stopping at neighboring real commits or the next bend. Calculate its diagonal using current layout coordinates when geometry is requested; do not cache angles before spacing finishes.
+- [x] Preserve that direction when splitting a tall route into local drawing pieces. Artificial square pieces no longer reset angled handles to 45 degrees. Keep vertical joins, own-lane waits, blank rows, and half-local-height handle lengths.
+- [x] Add mirrored scratch regressions for a 31×36 connection with dummy waits; verify a later height change to 44 is reflected immediately. Update all tall-route endpoint direction checks to the resolved rectangle ratio.
+- [x] Run all **256** tests and build/run Application; no warnings in changed curve/planner/test files. Independent read-only review found no Important/Critical issue. `git diff --check` passes.
+- [x] Verify actual connection in the debugger: arrival `dx/dy = -31/36`, angle **40.732107° from vertical**, replacing 45°. All five preserved scratch windows are reopened.
+
+Screenshot: `/tmp/gitup-layout-reproduction/stable-wide-fan-final-rectangle.png`. This geometry batch remains uncommitted for review.
+
+### 2026-12-10 — Adjacent bend endpoints, not commit dots (supersedes full-connection logic above)
+
+User clarification: the rectangle is defined by the initial and final points of the resolved bend; either point can be a routing point. Commit dots do not define the rectangle unless they actually bound that bend. Extending to commits through straight waits was incorrect.
+
+Removed the planner's commit-seeking endpoint extension and the inherited tangent direction across compound drawing pieces. Each final local cubic now normalizes its own endpoint delta for angled tangents. Vertical tangent types remain fixed, and handle lengths remain half the local vertical span. Both clearance and drawing use this same geometry.
+
+Replaced the incorrect commit-to-commit regression with mirrored scratch coverage for a 31×25 bend starting at a dummy routing point: its angled handle ratio must be 31/25 (greater than 45 degrees from vertical), rather than the commit-to-commit 31/26. After increasing spacing, the test verifies the actual local bend endpoints exclude the resolved straight wait. All 256 tests pass, Application builds/runs, and changed curve/planner/test files have no compiler warnings. This supersedes the prior 31×36 tangent result and its interpretation; the prior debug rectangle included a straight section and was not the appropriate bend rectangle.
+
+### 2026-12-10 — Shared control point and configurable vertical handle fraction
+
+The user corrected the requested geometry: the angled tangent must follow the line to the vertical handle's tip, not the whole rectangle diagonal. Both control tips must coincide for a mixed vertical/angled bend. This supersedes the prior diagonal-direction implementations and their angle expectations.
+
+- [x] Define `GICompactCurve.defaultVerticalHandleFraction = 0.5` once. Explicit initializer/route overloads accept fractions in `(0,1)` for experiments/tests and propagate the value into every compound piece.
+- [x] For a mixed bend, place the vertical control tip at `fraction * localHeight`; place the other control tip at exactly that same point. Its direction and length are derived from this shared tip after local routing points are resolved. No independent normalization/half-height length remains for angled handles.
+- [x] Preserve distinct vertical handles when both ends require vertical tangents. When both ends are angled, share a point on their endpoint segment (the midpoint by default). Preserve local waiting pieces, vertical joins and extra rows.
+- [x] Add mirrored shared-tip tests for fractions 1/4, 1/2 and 3/4, shallow/tall bends, nested lane ordering and fraction propagation through compound routes. Update prior geometry/pixel expectations. The blocked-corridor test now checks actual clearance from the real dot rather than assuming a nearby pixel must become empty.
+- [x] Verify the reported synthetic roots in the debugger, export final cubic pieces, inspect screenshots and independently sample route order. At 1/32-cell row steps with 48-step cubic inversion: **0 proper crossings among 17 root routes in stable-minimal**, **0 among 25 root routes in stable-wide-fan**, excluding their common endpoint. Reconstructing the previous fixed-45 handles on these same paths produces 120 and 276 crossing pairs respectively. These are local experimental measurements, not retained tests against filesystem repositories.
+- [x] Run all **262** GraphLayoutTests; build/run Application; no warnings in changed curve/test files. `git diff --check` passes. Independent read-only review found no Important/Critical issue.
+
+Screenshots and exported geometry: `/tmp/gitup-layout-reproduction/stable-minimal-shared-controls.png`, `stable-wide-fan-shared-controls.png`, and matching `*-shared-controls.json`. Experiment script: `check-shared-root-crossings.py` in the same local artifact directory. Scratch repositories remain preserved; production changes remain uncommitted for review. Remaining broader routing and subsequent staleness/performance stages are unchanged.

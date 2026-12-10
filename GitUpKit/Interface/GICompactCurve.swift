@@ -11,19 +11,35 @@ public final class GICompactCurve: NSObject {
     /// An empty array denotes a single cubic, preserving the basic geometry API.
     public let segments: [GICompactCurve]
 
-    public init(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool) {
+    /// Fraction of local bend height used by a vertical control handle.
+    public static let defaultVerticalHandleFraction: CGFloat = 0.5
+
+    public convenience init(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool) {
+        self.init(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal,
+                  verticalHandleFraction: Self.defaultVerticalHandleFraction)
+    }
+
+    public init(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool, verticalHandleFraction: CGFloat) {
+        precondition(verticalHandleFraction > 0 && verticalHandleFraction < 1)
         self.start = start
         self.end = end
         segments = []
         let drop = end.y - start.y
-        let delta = end.x - start.x
-        let direction: CGFloat = abs(delta) > 0.001 ? (delta < 0 ? -1 : 1) : 0
-        let entrySlope = entryDiagonal ? direction : 0
-        let exitSlope = exitDiagonal ? direction : 0
-        let entry = drop / 2 / hypot(entrySlope, 1)
-        let exit = drop / 2 / hypot(exitSlope, 1)
-        firstControl = CGPoint(x: start.x + entrySlope * entry, y: start.y + entry)
-        secondControl = CGPoint(x: end.x - exitSlope * exit, y: end.y - exit)
+        let handle = drop * verticalHandleFraction
+        let entryVertical = CGPoint(x: start.x, y: start.y + handle)
+        let exitVertical = CGPoint(x: end.x, y: end.y - handle)
+        if !entryDiagonal && !exitDiagonal {
+            firstControl = entryVertical
+            secondControl = exitVertical
+        } else {
+            // A mixed bend shares the vertical handle's tip. Angled handle
+            // direction AND length follow from that point after layout.
+            let shared = !entryDiagonal ? entryVertical : (!exitDiagonal ? exitVertical :
+                CGPoint(x: start.x + (end.x - start.x) * verticalHandleFraction,
+                        y: start.y + handle))
+            firstControl = shared
+            secondControl = shared
+        }
         super.init()
     }
 
@@ -37,25 +53,30 @@ public final class GICompactCurve: NSObject {
     }
 
     /// Extra room belongs to vertical waits, not to longer diagonal handles.
-    /// Each local bend keeps a 1:1 width/height and the original half-height
-    /// handles. Clearance sampling and drawing consume the same pieces.
+    /// Each local bend keeps a 1:1 width/height; its vertical handle uses
+    /// the configured height fraction. Clearance sampling and drawing consume the same pieces.
     public static func route(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool) -> GICompactCurve {
+        route(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal,
+              verticalHandleFraction: defaultVerticalHandleFraction)
+    }
+
+    public static func route(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool, verticalHandleFraction: CGFloat) -> GICompactCurve {
         let width = abs(end.x - start.x)
         let height = end.y - start.y
         guard width > 0.001, height - width > 0.001 else {
-            return GICompactCurve(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal)
+            return GICompactCurve(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal, verticalHandleFraction: verticalHandleFraction)
         }
         if !entryDiagonal {
             let corner = CGPoint(x: start.x, y: end.y - width)
             return GICompactCurve(
-                first: GICompactCurve(start: start, end: corner, entryDiagonal: false, exitDiagonal: false),
-                last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: exitDiagonal))
+                first: GICompactCurve(start: start, end: corner, entryDiagonal: false, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction),
+                last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: exitDiagonal, verticalHandleFraction: verticalHandleFraction))
         }
         if !exitDiagonal {
             let corner = CGPoint(x: end.x, y: start.y + width)
             return GICompactCurve(
-                first: GICompactCurve(start: start, end: corner, entryDiagonal: entryDiagonal, exitDiagonal: false),
-                last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: false))
+                first: GICompactCurve(start: start, end: corner, entryDiagonal: entryDiagonal, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction),
+                last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction))
         }
         // Keep diagonal tangents at both real dots by using two local bends
         // and placing the spare vertical room on the intermediate lane.
@@ -63,9 +84,9 @@ public final class GICompactCurve: NSObject {
         let departure = CGPoint(x: middleX, y: start.y + width / 2)
         let arrival = CGPoint(x: middleX, y: end.y - width / 2)
         return GICompactCurve(
-            first: GICompactCurve(start: start, end: departure, entryDiagonal: true, exitDiagonal: false),
-            between: [GICompactCurve(start: departure, end: arrival, entryDiagonal: false, exitDiagonal: false)],
-            last: GICompactCurve(start: arrival, end: end, entryDiagonal: false, exitDiagonal: true))
+            first: GICompactCurve(start: start, end: departure, entryDiagonal: true, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction),
+            between: [GICompactCurve(start: departure, end: arrival, entryDiagonal: false, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction)],
+            last: GICompactCurve(start: arrival, end: end, entryDiagonal: false, exitDiagonal: true, verticalHandleFraction: verticalHandleFraction))
     }
 
     public func x(atRow row: CGFloat) -> CGFloat {
