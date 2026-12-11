@@ -67,15 +67,21 @@ public final class GICompactCurvePlanner: NSObject {
         if let aligned = alignedCurves[key], aligned.matchesLayout { return aligned.curve }
         let start = point(firstNode)
         let end = point(lastNode)
-        // A connector at an interior commit on a straight branch should meet it
-        // diagonally. Tips and joins between bends can meet vertically. The
-        // current classifier approximates this from drawing-line ownership:
-        // dummy routing points and the endpoints recorded in classify are vertical;
-        // other real commits initially get a diagonal tangent at this end.
+        // Choose the tangent independently at each end of a side connector.
+        // Use a diagonal tangent where the same branch runs straight through the
+        // commit: one drawing line stays in the same column all the way from the
+        // preceding real commit through the dot to the following real commit.
+        // Use a vertical tangent at a terminal (such as a branch tip) or an
+        // isolated dot where bends enter and leave. Two different drawing lines
+        // can align at a dot, and bends can have short vertical waits beside it.
+        // Neither establishes a straight-through branch.
+        //
+        // The planner approximates this distinction using drawing-line endpoints,
+        // dummy waits and the sides from which neighboring connections approach.
         var entryDiagonal = !firstNode.isDummy && !endpoints.contains(ObjectIdentifier(firstNode))
         var exitDiagonal = !lastNode.isDummy && !endpoints.contains(ObjectIdentifier(lastNode))
-        // Additional implemented exception: keep a one-sided connection on its vertical track when there is
-        // enough bend room, including extra blank rows shared with wider bends.
+        // Keep a one-sided connection on its vertical track when there is enough
+        // bend room, including extra blank rows shared with wider bends.
         // A diagonal tangent here would also select an unnecessary middle lane.
         // Opposite-side fans retain their diagonal departures and arrivals.
         if end.y - start.y >= GICompactCurve.optimalBendHeight(forWidth: end.x - start.x) - 0.001 {
