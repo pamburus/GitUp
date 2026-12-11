@@ -33,6 +33,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
 
 @implementation GIGraph {
   GICompactTipPromotion* _tipPromotion;
+  NSUInteger _compactTipLimit;
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
   NSMutableArray* _layers;
@@ -62,37 +63,16 @@ const NSInteger GICompactDefaultTipLimit = 5;
     _nodesWithReferences = [NSMutableArray array];
     _mapping = (GINode * __unsafe_unretained*)calloc(_history.nextAutoIncrementID, sizeof(GINode*));
 
-    BOOL hideUnpromoted = (options & kGIGraphOption_SkipStaleBranchTips) && (options & kGIGraphOption_LimitTipPromotion) && (options & kGIGraphOption_CompactLayout);
-    // Rank all eligible branches before applying the age filter so a quiet
-    // release branch can still qualify for permanent promotion.
-    if (hideUnpromoted) _options &= ~kGIGraphOption_SkipStaleBranchTips;
+    _compactTipLimit = limit;
     [self _generateGraph];
-    _options = options;
-    if ((options & kGIGraphOption_CompactLayout) && (options & kGIGraphOption_LimitTipPromotion) && (_branches.count > limit || hideUnpromoted)) {
-      _tipPromotion = [[GICompactTipPromotion alloc] initWithBranches:_branches nodes:_nodes limit:MIN(limit, NSIntegerMax)];
-      if (hideUnpromoted) {
-        NSMutableIndexSet* hidden = [_tipPromotion.localLabels mutableCopy];
-        NSTimeInterval cutoff = [NSDate timeIntervalSinceReferenceDate] - kStaleBranchInterval;
-        for (GIBranch* branch in _branches) {
-          GCHistoryCommit* tip = branch.tipNode.commit;
-          if ((tip.localBranches || tip.remoteBranches) && tip.timeIntervalSinceReferenceDate < cutoff && ![_tipPromotion.protectedTips containsIndex:tip.autoIncrementID]) {
-            [hidden addIndex:tip.autoIncrementID];
-          }
-        }
-        if (_history.HEADCommit) [hidden removeIndex:_history.HEADCommit.autoIncrementID];
-        _hiddenBranchTips = hidden;
-      } else {
-        _locallyLabeledTips = _tipPromotion.localLabels;
-      }
-      if (_locallyLabeledTips.count || hideUnpromoted) [self _rebuildTopology];
-    }
+    _compactMinimumRows = nil;
 #if DEBUG
     [self _validateTopology];
 #endif
 
     [self _computeNodePositions];
     if (_options & kGIGraphOption_CompactLayout) {
-      [self _relaxCompactCommitRows];
+      if (!(_options & kGIGraphOption_LimitTipPromotion)) [self _relaxCompactCommitRows];
       // Relaxation can replace every layer. Plan bends only on the final topology.
       _compactCurvePlanner = [GICompactLayout finalCurvePlannerWithLines:_lines layers:_layers mutation:self];
       _size.height = ((GILayer*)_layers.lastObject).y;
@@ -187,11 +167,12 @@ const NSInteger GICompactDefaultTipLimit = 5;
   // Verify all leaves are included in tips
   XLOG_DEBUG_CHECK([[NSSet setWithArray:_history.leafCommits] isSubsetOfSet:[NSSet setWithArray:tips.objects]]);
 
+  BOOL planPromotion = (_options & kGIGraphOption_CompactLayout) && (_options & kGIGraphOption_LimitTipPromotion);
   // Remove stale branch tips if needed
-  if (_options & kGIGraphOption_SkipStaleBranchTips) {
+  if (!planPromotion && (_options & kGIGraphOption_SkipStaleBranchTips)) {
     for (GCHistoryLocalBranch* branch in _history.localBranches) {
       GCHistoryCommit* commit = branch.tipCommit;
-      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![_tipPromotion.protectedTips containsIndex:commit.autoIncrementID] && ![headCommit isEqualToCommit:commit]) {
+      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![headCommit isEqualToCommit:commit]) {
         [tips removeObject:commit];
         if (commit.leaf && !COMMIT_SKIPPED(commit)) {
           GC_POINTER_LIST_APPEND(skipList, (__bridge void*)(commit));
@@ -201,7 +182,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
     }
     for (GCHistoryLocalBranch* branch in _history.remoteBranches) {
       GCHistoryCommit* commit = branch.tipCommit;
-      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![_tipPromotion.protectedTips containsIndex:commit.autoIncrementID] && ![headCommit isEqualToCommit:commit]) {
+      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![headCommit isEqualToCommit:commit]) {
         [tips removeObject:commit];
         if (commit.leaf && !COMMIT_SKIPPED(commit)) {
           GC_POINTER_LIST_APPEND(skipList, (__bridge void*)(commit));
@@ -263,7 +244,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
               [tips addObject:parent];
               continue;
             }
-            if (!(_options & kGIGraphOption_SkipStaleBranchTips) || (parent.timeIntervalSinceReferenceDate >= staleTime)) {
+            if (planPromotion || !(_options & kGIGraphOption_SkipStaleBranchTips) || (parent.timeIntervalSinceReferenceDate >= staleTime)) {
               if (parent.localBranches) {
                 BOOL resuscitate = YES;
                 for (GCHistoryCommit* child in parent.children) {
@@ -332,6 +313,27 @@ const NSInteger GICompactDefaultTipLimit = 5;
     skipBlock(YES);
   }
 
+  NSMutableArray* ordered;
+  if (planPromotion) {
+    ordered = [NSMutableArray array];
+    [_history walkAllCommitsFromLeavesUsingBlock:^(GCHistoryCommit* commit, BOOL* stop) {
+      if (!skipped || !COMMIT_SKIPPED(commit)) [ordered addObject:commit];
+    }];
+    _tipPromotion = [[GICompactTipPromotion alloc] initWithTips:tips.objects ordered:ordered limit:MIN(_compactTipLimit, NSIntegerMax)];
+    if (_options & kGIGraphOption_SkipStaleBranchTips) {
+      NSMutableIndexSet* hidden = [_tipPromotion.localLabels mutableCopy];
+      for (GCHistoryCommit* tip in tips.objects) {
+        if ((tip.localBranches || tip.remoteBranches) && tip.timeIntervalSinceReferenceDate < staleTime && ![_tipPromotion.protectedTips containsIndex:tip.autoIncrementID]) {
+          [hidden addIndex:tip.autoIncrementID];
+        }
+      }
+      if (headCommit) [hidden removeIndex:headCommit.autoIncrementID];
+      _hiddenBranchTips = hidden;
+    } else {
+      _locallyLabeledTips = _tipPromotion.localLabels;
+    }
+  }
+
   if (_hiddenBranchTips.count) {
     for (GCHistoryCommit* tip in [tips.objects copy]) {
       if ([_hiddenBranchTips containsIndex:tip.autoIncrementID]) [tips removeObject:tip];
@@ -366,6 +368,13 @@ const NSInteger GICompactDefaultTipLimit = 5;
   // Re-sort all tips in descending chronological order (this ensures virtual tips will be on the rightside of the tips descending from the same commits)
   if (_options & kGIGraphOption_ShowVirtualTips) {
     tipsArray = [tipsArray sortedArrayUsingSelector:@selector(reverseTimeCompare:)];
+  }
+
+  if (planPromotion) {
+    NSArray* visible = skipped ? [ordered filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(GCHistoryCommit* commit, NSDictionary* bindings) {
+      return !COMMIT_SKIPPED(commit);
+    }]] : ordered;
+    _compactMinimumRows = [GICompactHistoryRows delaysWithOrdered:visible tips:tipsArray starts:_locallyLabeledTips.count ? _tipPromotion.rows : @{}];
   }
 
   NSMutableDictionary<NSNumber*, NSMutableArray*>* scheduled = [NSMutableDictionary dictionary];
@@ -644,9 +653,19 @@ const NSInteger GICompactDefaultTipLimit = 5;
     // A remote branch may share a drawing line with a merge connector. Track
     // its first-parent history even after the ref advances beyond a junction.
     NSMutableIndexSet* branchHistory = [NSMutableIndexSet indexSet];
+    // Only displayed branches can start a thick trunk in the promoted view.
+    // A filtered reference on shared history still exists in the Git DAG.
+    NSMutableIndexSet* visibleTips = nil;
+    if (_options & kGIGraphOption_LimitTipPromotion) {
+      visibleTips = [_locallyLabeledTips mutableCopy] ?: [NSMutableIndexSet indexSet];
+      for (GIBranch* branch in _branches) {
+        [visibleTips addIndex:branch.tipNode.commit.autoIncrementID];
+      }
+    }
     for (GINode* tip in _nodesWithReferences) {
       GCHistoryCommit* commit = tip.commit;
-      if (!commit.localBranches.count && !commit.remoteBranches.count) {
+      if ((visibleTips && ![visibleTips containsIndex:commit.autoIncrementID]) ||
+          (!commit.localBranches.count && !commit.remoteBranches.count)) {
         continue;
       }
       while (commit && ![branchHistory containsIndex:commit.autoIncrementID]) {

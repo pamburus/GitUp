@@ -188,6 +188,41 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A filtered remote tip on merged history cannot start a thick branch")
+    func invisibleTipStroke() throws {
+        let commits = "a0 - a1 - a2 - a3 - a4 - a5 - a6 - a7 - a8\nt0(a0) - t1[origin/topic]\nm0(a8,t1)<main>"
+        try withGraph(commits) { _, history in
+            for virtual in [false, true] {
+                let flags: UInt = virtual ? 161 : 160
+                let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: flags), compactTipLimit: 5))
+                let node = try #require(graph.node(for: history.mockCommit(withName: "t1")))
+                #expect(node.compactFirstParentIsTrunkContinuation == virtual)
+                let parent = try #require(graph.node(for: history.mockCommit(withName: "t0")))
+                let line = try #require((graph.lines as? [GILine])?.first { line in
+                    guard let path = line.nodes as? [GINode], let i = path.firstIndex(of: node),
+                          i + 1 < path.count else { return false }
+                    return path[i + 1] === node.parent(at: 0)
+                })
+                for case let point as GINode in graph.nodes { point.setValue(0.0, forKey: "x") }
+                let bitmap = try compactLineBitmap(line: line, graph: graph) { _ in .red }
+                let y = Int(30 + (12 - (node.layer.y + parent.layer.y) / 2) * 30)
+                #expect(try compactPixel(bitmap, x: 32, y: y)[3] == 255)
+                #expect(try compactPixel(bitmap, x: 35, y: y)[3] == (virtual ? 255 : 0))
+            }
+        }
+    }
+
+    @Test("Deferred local tips share fork corridors instead of reserving full-height trunk columns")
+    func deferredTipsUseForkCorridors() throws {
+        try withGraph("a0 - a1 - a2 - a3 - a4 - a5<main>\nf0(a0)<topic>\ng0(a0)<other>") { _, history in
+            let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: 160), compactTipLimit: 0))
+            let branches = try #require(graph.branches as? [GIBranch])
+            let selection = GICompactBranchSelection(rankedBranches: GICompactBranchRanking(branches: branches).rankedBranches)
+            #expect(selection.trunkBranches.count == 1)
+            #expect(selection.satelliteBranches.count == 2)
+        }
+    }
+
     private func compactLineBitmap(line: GILine, graph: GIGraph, dirtyRect: CGRect = CGRect(x: 0, y: 0, width: 512, height: 512), color: (GINode) -> NSColor) throws -> CGContext {
         let context = try #require(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 512 * 4,
                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
@@ -1741,6 +1776,25 @@ struct GraphLayoutTests {
             let second = try #require(order.firstIndex(of: ranked[2]))
             #expect(abs(first - second) == 1)
             #expect(Set(order) == Set(ranked))
+        }
+    }
+
+    @Test("Independent merge groups keep their forked topics nearby")
+    func independentMergeGroupTopics() throws {
+        let primary = "a0 - a1\nb0 - b1\na2(a1,b1)\nb2(b1,a2)\na3(a2,b2) - a4<one>\nb3(b2,a3) - b4<two>\nf0(a1)<feature>"
+        let secondary = "c0 - c1\nd0 - d1\nc2(c1,d1)\nd2(d1,c2)\nc3(c2,d2) - c4<three>\nd3(d2,c3) - d4<four>\ng0(c1)<topic>"
+        try withGraph(primary + "\n" + secondary, compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranked = try ["a4", "b4", "c4", "d4", "f0", "g0"].map { name in
+                let commit = try #require(history.mockCommit(withName: name))
+                return try #require(branches.first { $0.tipNode.commit === commit })
+            }
+            let ordered = GICompactBranchOwnership(trunkBranches: ranked, lengths: [:], groupActiveBranches: true).displayBranches
+            for group in [[ranked[0], ranked[1], ranked[4]], [ranked[2], ranked[3], ranked[5]]] {
+                let positions = try group.map { branch in try #require(ordered.firstIndex(of: branch)) }
+                #expect(abs(positions[0] - positions[1]) == 1)
+                #expect(positions.max()! - positions.min()! == 2)
+            }
         }
     }
 

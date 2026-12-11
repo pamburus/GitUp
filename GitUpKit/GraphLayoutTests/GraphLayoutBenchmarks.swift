@@ -25,6 +25,17 @@ struct GraphLayoutBenchmarks {
         print("connector queries, segments=\(segmentCount), elapsed=\(time)")
     }
 
+    @Test("Build compact history with tip promotion and stale branches hidden",
+          .enabled(if: ProcessInfo.processInfo.environment["GITUP_BENCHMARK_REPOSITORY"] != nil))
+    func promotedHistory() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GITUP_BENCHMARK_REPOSITORY"])
+        let repository = try GCRepository(existingLocalRepository: path)
+        let history = try repository.loadHistory(using: .none)
+        let start = ContinuousClock.now
+        let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: 246), compactTipLimit: 5))
+        print("promoted compact history, commits=\(history.allCommits.count), drawing nodes=\(graph.nodes.count), elapsed=\(start.duration(to: .now))")
+    }
+
     // Pass TEST_RUNNER_GITUP_BENCHMARK_REPOSITORY=/absolute/path with xcodebuild.
     @Test("Build both layouts for a local archive",
           .enabled(if: ProcessInfo.processInfo.environment["GITUP_BENCHMARK_REPOSITORY"] != nil))
