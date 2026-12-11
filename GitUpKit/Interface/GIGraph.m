@@ -28,7 +28,11 @@
 @interface GIGraph () <GICompactLayoutMutation>
 @end
 
+NSString* const GICompactTipLimitKey = @"GICompactTipLimit";
+const NSInteger GICompactDefaultTipLimit = 5;
+
 @implementation GIGraph {
+  GICompactTipPromotion* _tipPromotion;
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
   NSMutableArray* _layers;
@@ -42,6 +46,11 @@
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options {
+  NSNumber* limit = [[NSUserDefaults standardUserDefaults] objectForKey:GICompactTipLimitKey];
+  return [self initWithHistory:history options:options compactTipLimit:limit ? MAX(0, limit.integerValue) : GICompactDefaultTipLimit];
+}
+
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit {
   if ((self = [super init])) {
     _history = history;
     _options = options;
@@ -53,7 +62,30 @@
     _nodesWithReferences = [NSMutableArray array];
     _mapping = (GINode * __unsafe_unretained*)calloc(_history.nextAutoIncrementID, sizeof(GINode*));
 
+    BOOL hideUnpromoted = (options & kGIGraphOption_SkipStaleBranchTips) && (options & kGIGraphOption_LimitTipPromotion) && (options & kGIGraphOption_CompactLayout);
+    // Rank all eligible branches before applying the age filter so a quiet
+    // release branch can still qualify for permanent promotion.
+    if (hideUnpromoted) _options &= ~kGIGraphOption_SkipStaleBranchTips;
     [self _generateGraph];
+    _options = options;
+    if ((options & kGIGraphOption_CompactLayout) && (options & kGIGraphOption_LimitTipPromotion) && (_branches.count > limit || hideUnpromoted)) {
+      _tipPromotion = [[GICompactTipPromotion alloc] initWithBranches:_branches nodes:_nodes limit:MIN(limit, NSIntegerMax)];
+      if (hideUnpromoted) {
+        NSMutableIndexSet* hidden = [_tipPromotion.localLabels mutableCopy];
+        NSTimeInterval cutoff = [NSDate timeIntervalSinceReferenceDate] - kStaleBranchInterval;
+        for (GIBranch* branch in _branches) {
+          GCHistoryCommit* tip = branch.tipNode.commit;
+          if ((tip.localBranches || tip.remoteBranches) && tip.timeIntervalSinceReferenceDate < cutoff && ![_tipPromotion.protectedTips containsIndex:tip.autoIncrementID]) {
+            [hidden addIndex:tip.autoIncrementID];
+          }
+        }
+        if (_history.HEADCommit) [hidden removeIndex:_history.HEADCommit.autoIncrementID];
+        _hiddenBranchTips = hidden;
+      } else {
+        _locallyLabeledTips = _tipPromotion.localLabels;
+      }
+      if (_locallyLabeledTips.count || hideUnpromoted) [self _rebuildTopology];
+    }
 #if DEBUG
     [self _validateTopology];
 #endif
@@ -159,7 +191,7 @@
   if (_options & kGIGraphOption_SkipStaleBranchTips) {
     for (GCHistoryLocalBranch* branch in _history.localBranches) {
       GCHistoryCommit* commit = branch.tipCommit;
-      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![headCommit isEqualToCommit:commit]) {
+      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![_tipPromotion.protectedTips containsIndex:commit.autoIncrementID] && ![headCommit isEqualToCommit:commit]) {
         [tips removeObject:commit];
         if (commit.leaf && !COMMIT_SKIPPED(commit)) {
           GC_POINTER_LIST_APPEND(skipList, (__bridge void*)(commit));
@@ -169,7 +201,7 @@
     }
     for (GCHistoryLocalBranch* branch in _history.remoteBranches) {
       GCHistoryCommit* commit = branch.tipCommit;
-      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![headCommit isEqualToCommit:commit]) {
+      if ((commit.timeIntervalSinceReferenceDate < staleTime) && ![_tipPromotion.protectedTips containsIndex:commit.autoIncrementID] && ![headCommit isEqualToCommit:commit]) {
         [tips removeObject:commit];
         if (commit.leaf && !COMMIT_SKIPPED(commit)) {
           GC_POINTER_LIST_APPEND(skipList, (__bridge void*)(commit));
@@ -300,6 +332,23 @@
     skipBlock(YES);
   }
 
+  if (_hiddenBranchTips.count) {
+    for (GCHistoryCommit* tip in [tips.objects copy]) {
+      if ([_hiddenBranchTips containsIndex:tip.autoIncrementID]) [tips removeObject:tip];
+    }
+    // A hidden tip may also be an ancestor of a visible tip. Retain exactly
+    // the union of the visible tips' histories, including all merge parents.
+    NSMutableArray* pending = [tips.objects mutableCopy];
+    memset(skipped, YES, _history.nextAutoIncrementID * sizeof(BOOL));
+    while (pending.count) {
+      GCHistoryCommit* commit = pending.lastObject;
+      [pending removeLastObject];
+      if (!COMMIT_SKIPPED(commit)) continue;
+      COMMIT_SKIPPED(commit) = NO;
+      [pending addObjectsFromArray:commit.parents];
+    }
+  }
+
   NSArray* tipsArray = tips.objects;
 
   // Make sure we have some tips left
@@ -319,48 +368,59 @@
     tipsArray = [tipsArray sortedArrayUsingSelector:@selector(reverseTimeCompare:)];
   }
 
+  NSMutableDictionary<NSNumber*, NSMutableArray*>* scheduled = [NSMutableDictionary dictionary];
+  void (^addTip)(GCHistoryCommit*, GILayer*) = ^(GCHistoryCommit* commit, GILayer* layer) {
+    // Create new branch
+    GIBranch* branch = [[GIBranch alloc] init];
+    [_branches addObject:branch];
+
+    // Create new line
+    GILine* line = [[GILine alloc] initWithBranch:branch];
+    [_lines addObject:line];
+    branch.mainLine = line;
+    [layer addLine:line];
+
+    // Create new node
+    GINode* node;
+    BOOL ready = YES;
+    if (!commit.leaf) {
+      // If skipping commits, a tip is ready only if all its children are skipped
+      if (skipped) {
+        for (GCHistoryCommit* child in commit.children) {
+          if (!COMMIT_SKIPPED(child)) {
+            ready = NO;
+            break;
+          }
+        }
+      }
+      // Otherwise any non-leaf tip commit must be dummy
+      else {
+        ready = NO;
+      }
+    }
+    if (ready) {
+      node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:NO alternateCommit:nil];
+      MAP_COMMIT_TO_NODE(commit) = node;  // Associate node with commit
+    } else {
+      node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:YES alternateCommit:nil];
+      ++_numberOfDummyNodes;
+    }
+    [_nodes addObject:node];
+    [layer addNode:node];
+    [line addNode:node];
+  };
+
   // Create initial layer made of tips
   GILayer* layer = [[GILayer alloc] initWithIndex:self.layers.count];
   @autoreleasepool {
     for (GCHistoryCommit* commit in tipsArray) {
-      // Create new branch
-      GIBranch* branch = [[GIBranch alloc] init];
-      [_branches addObject:branch];
-
-      // Create new line
-      GILine* line = [[GILine alloc] initWithBranch:branch];
-      [_lines addObject:line];
-      branch.mainLine = line;
-      [layer addLine:line];
-
-      // Create new node
-      GINode* node;
-      BOOL ready = YES;
-      if (!commit.leaf) {
-        // If skipping commits, a tip is ready only if all its children are skipped
-        if (skipped) {
-          for (GCHistoryCommit* child in commit.children) {
-            if (!COMMIT_SKIPPED(child)) {
-              ready = NO;
-              break;
-            }
-          }
-        }
-        // Otherwise any non-leaf tip commit must be dummy
-        else {
-          ready = NO;
-        }
+      NSNumber* row = _locallyLabeledTips.count ? _tipPromotion.rows[@(commit.autoIncrementID)] : nil;
+      if (row) {
+        if (!scheduled[row]) scheduled[row] = [NSMutableArray array];
+        [scheduled[row] addObject:commit];
+      } else if (![_locallyLabeledTips containsIndex:commit.autoIncrementID]) {
+        addTip(commit, layer);
       }
-      if (ready) {
-        node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:NO alternateCommit:nil];
-        MAP_COMMIT_TO_NODE(commit) = node;  // Associate node with commit
-      } else {
-        node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:YES alternateCommit:nil];
-        ++_numberOfDummyNodes;
-      }
-      [_nodes addObject:node];
-      [layer addNode:node];
-      [line addNode:node];
     }
   }
   [_layers addObject:layer];
@@ -457,6 +517,10 @@
         }
       }
 
+      for (GCHistoryCommit* tip in (scheduled.count ? scheduled[@(layer.index)] : nil)) {
+        addTip(tip, layer);
+      }
+
       // If new layer is empty, we're done
       if (layer.nodes.count == 0) {
         break;
@@ -487,13 +551,7 @@
   GC_POINTER_LIST_FREE(skipList);
 }
 
-// Delay only a side path with spare rows before its fixed parent history.
-// Rebuild the dummy chains as well: hit testing and ancestor traversal rely on
-// every parent link advancing exactly one layer, even across a stretched bend.
-- (void)_relaxCompactCommitRows {
-  GICompactRowRelaxation* relaxation = [[GICompactRowRelaxation alloc] initWithNodes:_nodes lines:_lines];
-  if (!relaxation.changed) return;
-  _compactMinimumRows = relaxation.minimumRows;
+- (void)_rebuildTopology {
   memset(_mapping, 0, _history.nextAutoIncrementID * sizeof(GINode*));
   _branches = [NSMutableArray array];
   _layers = [NSMutableArray array];
@@ -502,6 +560,16 @@
   _nodesWithReferences = [NSMutableArray array];
   _numberOfDummyNodes = 0;
   [self _generateGraph];
+}
+
+// Delay only a side path with spare rows before its fixed parent history.
+// Rebuild the dummy chains as well: hit testing and ancestor traversal rely on
+// every parent link advancing exactly one layer, even across a stretched bend.
+- (void)_relaxCompactCommitRows {
+  GICompactRowRelaxation* relaxation = [[GICompactRowRelaxation alloc] initWithNodes:_nodes lines:_lines];
+  if (!relaxation.changed) return;
+  _compactMinimumRows = relaxation.minimumRows;
+  [self _rebuildTopology];
   _compactMinimumRows = nil;
   [self _computeNodePositions];
 #if DEBUG

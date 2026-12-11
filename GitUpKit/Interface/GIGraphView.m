@@ -1817,7 +1817,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
 #endif
 
   // Draw node labels
-  if (_showsTagLabels || _showsBranchLabels) {
+  if (_showsTagLabels || _showsBranchLabels || _graph.locallyLabeledTips.count) {
     CGContextSetLineWidth(context, 1);
     for (GINode* node in _graph.nodesWithReferences) {
       if (node == _selectedNode) {
@@ -1832,7 +1832,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
 #endif
         _DrawNodeLabels(context, x, y, node,
                         _showsTagLabels && (node.layer.index > 0) ? tagAttributes : nil,
-                        _showsBranchLabels && (node.layer.index > 0) ? branchAttributes : nil);
+                        ((_showsBranchLabels && node.layer.index > 0 && ![_graph.hiddenBranchTips containsIndex:node.commit.autoIncrementID]) || [_graph.locallyLabeledTips containsIndex:node.commit.autoIncrementID]) ? branchAttributes : nil);
       }
     }
   }
@@ -1871,6 +1871,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
     NSMutableArray<NSValue*>* titleRowBounds = (graphOptions & kGIGraphOption_CompactLayout) ? [NSMutableArray array] : nil;
     for (GIBranch* branch in _graph.branches.reverseObjectEnumerator) {
       GINode* node = branch.tipNode;
+      if ([_graph.locallyLabeledTips containsIndex:node.commit.autoIncrementID]) continue;
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
       if (graphOptions & kGIGraphOption_CompactLayout) {

@@ -138,6 +138,46 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Compact tips use independent quotas and keep overflow commits visible", arguments: [0, 2, 5])
+    func tipPromotionQuotas(limit: Int) throws {
+        var notation = "a0 - a1 - a2 - a3 - a4 - a5 - a6 - a7 - a8 - a9<main>"
+        for i in 0..<7 {
+            notation += "\nf\(i)(a1)<topic-\(i)>"
+            notation += "\nv\(i)(a2)<marker-\(i)> - z\(i)(v\(i))<leaf-\(i)>"
+        }
+        try withGraph(notation, virtual: true) { baseline, history in
+            let graph = GIGraph(history: history, options: GIGraphOptions(rawValue: 161), compactTipLimit: UInt(limit))!
+            let main = try #require(graph.node(for: history.mockCommit(withName: "a9")))
+            #expect(main.layer.index == 0)
+            for dummy in [false, true] {
+                let candidates = (baseline.branches as? [GIBranch] ?? []).map { $0.tipNode! }
+                    .filter { $0.isDummy == dummy && $0.commit !== main.commit }
+                    .sorted { $0.commit.reverseTimeCompare($1.commit) == .orderedAscending }
+                #expect(candidates.count > limit)
+                for (index, tip) in candidates.enumerated() {
+                    let node = try #require(graph.node(for: tip.commit))
+                    #expect(graph.locallyLabeledTips.contains(Int(tip.commit.autoIncrementID)) == (index >= limit))
+                    if !dummy { #expect((node.layer.index == 0) == (index < limit)) }
+                }
+            }
+        }
+    }
+
+    @Test("Hiding stale tips prunes private commits and keeps shared ancestry")
+    func hiddenOverflowHistory() throws {
+        let notation = "a0 - a1 - a2<marker> - a3 - a4 - a5 - a6 - a7 - a8 - a9<main>\nf0(a1) - f1<topic>"
+        try withGraph(notation, virtual: true) { _, history in
+            let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: 163), compactTipLimit: 0))
+            let main = try #require(graph.node(for: history.mockCommit(withName: "a9")))
+            #expect(main.layer.index == 0)
+            let shared = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            #expect(graph.hiddenBranchTips.contains(Int(shared.commit.autoIncrementID)))
+            #expect(graph.node(for: history.mockCommit(withName: "f1")) == nil)
+            #expect(graph.node(for: history.mockCommit(withName: "f0")) == nil)
+            #expect(graph.branches.count == 1)
+        }
+    }
+
     private func compactLineBitmap(line: GILine, graph: GIGraph, dirtyRect: CGRect = CGRect(x: 0, y: 0, width: 512, height: 512), color: (GINode) -> NSColor) throws -> CGContext {
         let context = try #require(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 512 * 4,
                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))

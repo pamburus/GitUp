@@ -117,6 +117,7 @@
     GIUserDefaultKey_FontSize : @(GIDefaultFontSize),
     kUserDefaultsKey_ReleaseChannel : PreferencesWindowController_ReleaseChannel_Stable,
     kUserDefaultsKey_CheckInterval : @(15 * 60),
+    GICompactTipLimitKey : @(GICompactDefaultTipLimit),
     kUserDefaultsKey_FirstLaunch : @(YES),
     kUserDefaultsKey_DiffWhitespaceMode : @(kGCLiveRepositoryDiffWhitespaceMode_Normal),
     kUserDefaultsKey_ShowWelcomeWindow : @(YES),

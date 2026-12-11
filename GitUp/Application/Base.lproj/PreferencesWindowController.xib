@@ -596,8 +596,25 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                                 <color key="backgroundColor" name="controlColor" catalog="System" colorSpace="catalog"/>
                                             </textFieldCell>
                                         </textField>
+                                        <textField translatesAutoresizingMaskIntoConstraints="NO" id="TPr-La-bel">
+                                            <rect key="frame" x="136" y="10" width="232" height="17"/>
+                                            <textFieldCell key="cell" title="Compact history tips per category:" id="TPr-La-cel"><font key="font" metaFont="system"/></textFieldCell>
+                                        </textField>
+                                        <textField translatesAutoresizingMaskIntoConstraints="NO" toolTip="Number of recent feature tips and virtual tips promoted separately. Long-lived branches are exempt." id="TPr-Nu-fld">
+                                            <rect key="frame" x="376" y="8" width="52" height="22"/>
+                                            <constraints><constraint firstAttribute="width" constant="52" id="TPr-Nu-wid"/></constraints>
+                                            <textFieldCell key="cell" scrollable="YES" editable="YES" selectable="YES" borderStyle="bezel" drawsBackground="YES" id="TPr-Nu-cel">
+                                                <numberFormatter key="formatter" formatterBehavior="default10_4" numberStyle="decimal" allowsFloats="NO" id="TPr-Nu-fmt"><real key="minimum" value="0"/></numberFormatter>
+                                                <font key="font" metaFont="system"/>
+                                            </textFieldCell>
+                                            <connections><binding destination="AR1-cq-KNa" name="value" keyPath="values.GICompactTipLimit" id="TPr-Nu-bnd"/></connections>
+                                        </textField>
                                     </subviews>
                                     <constraints>
+                                        <constraint firstItem="TPr-La-bel" firstAttribute="leading" secondItem="PtA-hG-Qmn" secondAttribute="leading" id="TPr-La-led"/>
+                                        <constraint firstItem="TPr-Nu-fld" firstAttribute="leading" secondItem="TPr-La-bel" secondAttribute="trailing" constant="8" id="TPr-Nu-led"/>
+                                        <constraint firstItem="TPr-Nu-fld" firstAttribute="top" secondItem="PtA-hG-Qmn" secondAttribute="bottom" constant="8" id="TPr-Nu-top"/>
+                                        <constraint firstItem="TPr-La-bel" firstAttribute="centerY" secondItem="TPr-Nu-fld" secondAttribute="centerY" id="TPr-La-cny"/>
                                         <constraint firstItem="PtA-hG-Qmn" firstAttribute="top" secondItem="7N4-S9-iWL" secondAttribute="bottom" constant="7" id="0jF-AZ-pFh"/>
                                         <constraint firstItem="yk0-pw-L66" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="8CG-H0-Xhk" secondAttribute="leading" constant="10" id="0kT-Xq-Gqd"/>
                                         <constraint firstItem="Ad9-ef-Jqv" firstAttribute="leading" secondItem="mZX-yf-dtK" secondAttribute="leading" id="1Mv-1E-Y7X"/>
