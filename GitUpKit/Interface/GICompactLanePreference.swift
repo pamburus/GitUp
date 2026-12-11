@@ -18,6 +18,24 @@ public final class GICompactLanePreference: NSObject {
         super.init()
     }
 
+    // A temporary source can move along with its destination when trunk
+    // spacing doubles. Widen only up to the permanent trunks on either side.
+    func detourWithinSurroundingTrunks(origin: CGFloat, count: UInt, spacing: UInt) -> GICompactLanePreference? {
+        var lower: CGFloat = 0
+        var upper = CGFloat.greatestFiniteMagnitude
+        for index in 0..<count {
+            let lane = origin + CGFloat(index * spacing)
+            if lane < lowerBound { lower = lane + 1 }
+            if lane > upperBound {
+                upper = lane - 1
+                break
+            }
+        }
+        guard lower < lowerBound || upper > upperBound else { return nil }
+        return GICompactLanePreference(preferred: preferredLane, lower: lower, upper: upper,
+                                       source: sourceLane, spinOff: false)
+    }
+
     @objc public convenience init(initialLane: CGFloat) {
         self.init(preferred: initialLane, lower: 0, upper: .greatestFiniteMagnitude, source: 0, spinOff: false)
     }

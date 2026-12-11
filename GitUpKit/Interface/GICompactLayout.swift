@@ -57,10 +57,11 @@ public final class GICompactLayout: NSObject {
         mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult {
         let plan = BranchPlan(branches: branches)
+        var fullCorridors: [ObjectIdentifier: CGFloat] = [:]
         var spacing: UInt = 4
         while true {
             let result = autoreleasepool {
-                placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches, plan: plan, spacing: spacing, mutation: mutation)
+                placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches, plan: plan, spacing: spacing, fullCorridors: &fullCorridors, mutation: mutation)
             }
             if let result { return result }
             spacing &*= 2
@@ -72,8 +73,9 @@ public final class GICompactLayout: NSObject {
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
         spacing: UInt, mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult? {
+        var fullCorridors: [ObjectIdentifier: CGFloat] = [:]
         guard let columns = placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches,
-                                         plan: BranchPlan(branches: branches), spacing: spacing, mutation: mutation) else { return nil }
+                                         plan: BranchPlan(branches: branches), spacing: spacing, fullCorridors: &fullCorridors, mutation: mutation) else { return nil }
         return finish(columns, lines: lines, layers: layers, mutation: mutation)
     }
 
@@ -86,7 +88,7 @@ public final class GICompactLayout: NSObject {
 
     private static func placeColumns(
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
-        plan: BranchPlan, spacing: UInt, mutation: any GICompactLayoutMutation
+        plan: BranchPlan, spacing: UInt, fullCorridors: inout [ObjectIdentifier: CGFloat], mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult? {
         guard !layers.isEmpty else {
             return GICompactLayoutResult(size: .zero, owningBranches: [:], orderedBranches: branches)
@@ -171,13 +173,28 @@ public final class GICompactLayout: NSObject {
             let range = GICompactPathAnalysis.reservationRange(
                 in: path, spinOff: preference.spinOff, firstRow: tip.layer.index,
                 lastRow: last?.layer.index ?? 0, satellite: anchor != nil)
-            let search = GICompactLaneSearch(preference: preference, ancestorFan: classification.ancestorFan,
-                                             trunkOrigin: trunks.origin, trunkCount: trunks.count, spacing: spacing)
-            guard let selected = search.findLane(
-                in: range, occupied: reservations.occupied, crossings: reservations.crossings,
-                projectedTip: classification.projectedTipAnchor != nil,
-                projectedLabelPadding: classification.projectedLabelPadding, titleRow: tip.layer.index,
-                siblingRoom: siblingRoom, excludeTrunks: !line.isBranchMainLine || anchor != nil) else { return nil }
+            func findLane(_ preference: GICompactLanePreference) -> NSNumber? {
+                let search = GICompactLaneSearch(preference: preference, ancestorFan: classification.ancestorFan,
+                                                 trunkOrigin: trunks.origin, trunkCount: trunks.count, spacing: spacing)
+                return search.findLane(
+                    in: range, occupied: reservations.occupied, crossings: reservations.crossings,
+                    projectedTip: classification.projectedTipAnchor != nil,
+                    projectedLabelPadding: classification.projectedLabelPadding, titleRow: tip.layer.index,
+                    siblingRoom: siblingRoom, excludeTrunks: !line.isBranchMainLine || anchor != nil)
+            }
+            var selected = findLane(preference)
+            // A bounded integration should first benefit from normal trunk widening.
+            // If the same line fails again without gaining room, its temporary
+            // endpoint moved with the trunk. Search the rest of that trunk corridor.
+            if selected == nil && anchor == nil && !preference.spinOff && preference.upperBound < .greatestFiniteMagnitude {
+                let width = preference.upperBound - preference.lowerBound
+                let previous = fullCorridors.updateValue(width, forKey: ObjectIdentifier(line))
+                if let previous, width <= previous,
+                   let wider = preference.detourWithinSurroundingTrunks(origin: trunks.origin, count: trunks.count, spacing: spacing) {
+                    selected = findLane(wider)
+                }
+            }
+            guard let selected else { return nil }
             let lane = CGFloat(selected.doubleValue)
             mutation.place(line: line, column: lane)
             positioned.insert(line)
