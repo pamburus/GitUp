@@ -66,7 +66,8 @@ public final class GICompactTrunkPlacement: NSObject {
     @objc public init(displayBranches: [GIBranch], owningBranches: [NSNumber: GIBranch], satelliteCount: UInt, projectedTipCount: UInt, spacing: UInt) {
         // Ancestor marker projections reserve three cells each. The final
         // column compaction removes any of this capacity that remains unused.
-        let origin = CGFloat(1 + satelliteCount + 3 * projectedTipCount)
+        // Retries also need to widen the corridor left of the first trunk.
+        let origin = CGFloat(1 + satelliteCount + 3 * projectedTipCount) + CGFloat(spacing > 4 ? spacing - 4 : 0)
         var lanes: [GIBranch: NSNumber] = [:]
         for (index, branch) in displayBranches.enumerated() {
             lanes[branch] = NSNumber(value: Double(origin + CGFloat(UInt(index) * spacing)))

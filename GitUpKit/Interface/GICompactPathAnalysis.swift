@@ -241,6 +241,37 @@ public final class GICompactConnectorObstacles: NSObject {
 
     private var segments: [Segment] = []
 
+    // Rows stay fixed across column insertions and reroutes. Store segment
+    // indices so queries always see the current horizontal coordinates.
+    private struct RowInterval {
+        let segment: Int
+        let lower: CGFloat
+        var subtreeUpper: CGFloat
+    }
+
+    private var rowIndex: [RowInterval] = []
+
+    private func indexRowsIfNeeded() {
+        guard rowIndex.count != segments.count else { return }
+        rowIndex = segments.indices.map {
+            let segment = segments[$0]
+            return RowInterval(segment: $0, lower: min(segment.start.y, segment.end.y),
+                               subtreeUpper: max(segment.start.y, segment.end.y))
+        }.sorted { $0.lower < $1.lower }
+
+        // Each midpoint is the root of its half-open subrange.
+        func summarize(_ lower: Int, _ upper: Int) -> CGFloat {
+            guard lower < upper else { return -.infinity }
+            let middle = lower + (upper - lower) / 2
+            let left = summarize(lower, middle)
+            let right = summarize(middle + 1, upper)
+            let maximum = max(rowIndex[middle].subtreeUpper, left, right)
+            rowIndex[middle].subtreeUpper = maximum
+            return maximum
+        }
+        _ = summarize(0, rowIndex.count)
+    }
+
     @objc public func append(line: GILine) {
         let nodes = line.nodes as? [GINode] ?? []
         for range in GICompactPathAnalysis.obstacleRanges(count: nodes.count, column: { nodes[$0].x }) {
@@ -256,11 +287,24 @@ public final class GICompactConnectorObstacles: NSObject {
 
     @objc public func crossings(route: GICompactConnectorRoute, excluding owner: NSObject) -> UInt {
         var count: UInt = 0
-        for segment in segments where segment.owner !== owner {
+        indexRowsIfNeeded()
+        let firstRow = min(route.source.y, route.departure.y, route.arrival.y, route.destination.y)
+        let lastRow = max(route.source.y, route.departure.y, route.arrival.y, route.destination.y)
+        func visit(_ lower: Int, _ upper: Int) {
+            guard lower < upper else { return }
+            let middle = lower + (upper - lower) / 2
+            let interval = rowIndex[middle]
+            guard interval.subtreeUpper >= firstRow else { return }
+            visit(lower, middle)
+            guard interval.lower <= lastRow else { return }
+            visit(middle + 1, upper)
+            let segment = segments[interval.segment]
+            guard segment.owner !== owner, max(segment.start.y, segment.end.y) >= firstRow else { return }
             if GICompactPathAnalysis.segmentsCross(from: route.source, to: route.departure, from: segment.start, to: segment.end) { count += 1 }
             if GICompactPathAnalysis.segmentsCross(from: route.departure, to: route.arrival, from: segment.start, to: segment.end) { count += 1 }
             if GICompactPathAnalysis.segmentsCross(from: route.arrival, to: route.destination, from: segment.start, to: segment.end) { count += 1 }
         }
+        visit(0, rowIndex.count)
         return count
     }
 

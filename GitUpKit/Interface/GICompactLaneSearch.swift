@@ -54,6 +54,12 @@ public final class GICompactLaneSearch: NSObject {
             let relaxSideRoom = spinOff && distance >= 2 * searchLimit
             let searchDistance = relaxSideRoom ? distance - 2 * searchLimit
                 : ((nested && !ancestorFan) ? distance - searchLimit : distance)
+            // After the final relaxation, both sides move monotonically away
+            // from the source. No later candidate can reenter a finite corridor.
+            if relaxSideRoom && upper < .greatestFiniteMagnitude &&
+                CGFloat(searchDistance / 2 + 1) > max(source - lower, upper - source) {
+                return nil
+            }
             let candidate: CGFloat
             if spinOff {
                 candidate = source + CGFloat(searchDistance / 2 + 1) * (searchDistance.isMultiple(of: 2) ? -1 : 1)

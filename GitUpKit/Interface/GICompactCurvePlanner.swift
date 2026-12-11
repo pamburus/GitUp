@@ -176,9 +176,8 @@ public final class GICompactCurvePlanner: NSObject {
         return arrivals
     }
 
-    private func existingCrossing(nodes: [GINode], edge: Int, otherNodes: [GINode]) -> Bool {
+    private func existingCrossing(original: GICompactCurve, nodes: [GINode], edge: Int, otherNodes: [GINode]) -> Bool {
         guard !otherNodes.isEmpty else { return false }
-        let original = curve(nodes: nodes, span: NSRange(location: edge - 1, length: 1))
         var lower = 0, upper = otherNodes.count - 1
         while lower < upper {
             let middle = (lower + upper) / 2
@@ -278,7 +277,9 @@ public final class GICompactCurvePlanner: NSObject {
             for (index, record) in group.enumerated() {
                 let proposed = proposals[index]
                 let original = current(record)
-                for layer in layers where layer.y > proposed.start.y && layer.y < proposed.end.y {
+                let path = nodes(for: record.line)
+                let first = path[record.span.location], last = path[NSMaxRange(record.span)]
+                for layer in layers[(Int(first.layer.index) + 1)..<Int(last.layer.index)] {
                     let oldX = original.x(atRow: layer.y)
                     let newX = proposed.x(atRow: layer.y)
                     if (layer.nodes as? [GINode] ?? []).contains(where: {
@@ -286,9 +287,10 @@ public final class GICompactCurvePlanner: NSObject {
                     }) { valid = false; break }
                 }
                 if !valid { break }
-                let path = nodes(for: record.line)
-                let first = path[record.span.location], last = path[NSMaxRange(record.span)]
                 for other in records where other.line !== record.line {
+                    // Alignment preserves endpoints and the intersection test's
+                    // vertical tolerance. Disjoint intervals need no geometry.
+                    if other.curve.end.y + 0.001 < proposed.start.y || proposed.end.y + 0.001 < other.curve.start.y { continue }
                     let otherPath = nodes(for: other.line)
                     let a = otherPath[other.span.location], b = otherPath[NSMaxRange(other.span)]
                     if first === a || first === b || last === a || last === b { continue }
@@ -322,6 +324,31 @@ public final class GICompactCurvePlanner: NSObject {
     private func plan(lines: [GILine], layers: [GILayer]) {
         var plans: [ObjectIdentifier: [Int: NSRange]] = [:]
         for line in lines { plans[ObjectIdentifier(line)] = initialArrivals(nodes: nodes(for: line)) }
+        // Without candidate arrivals there is nothing to contract. Build the
+        // spatial index only when a crossing query can actually use it.
+        if plans.values.allSatisfy({ $0.isEmpty }) {
+            var records: [Record] = []
+            var hasWideBend = false
+            for line in lines {
+                let path = nodes(for: line)
+                let ranges = spans(nodes: path, arrivals: [:])
+                plannedSpans[ObjectIdentifier(line)] = ranges
+                if !hasWideBend {
+                    hasWideBend = ranges.contains { abs(path[NSMaxRange($0)].x - path[$0.location].x) > 1 }
+                }
+            }
+            // Alignment validates proposals against all other curves.
+            if hasWideBend {
+                for line in lines {
+                    let path = nodes(for: line)
+                    for span in plannedSpans[ObjectIdentifier(line)] ?? [] {
+                        records.append(Record(line: line, span: span, curve: curve(nodes: path, span: span)))
+                    }
+                }
+                alignBends(records: records, layers: layers)
+            }
+            return
+        }
         var rows: [Cell: [Record]] = [:]
         var recordsByLine: [ObjectIdentifier: [Record]] = [:]
         // Reindex only changed lines between retries; rebuilding every record
@@ -341,8 +368,22 @@ public final class GICompactCurvePlanner: NSObject {
             recordsByLine[key] = records
         }
         for line in lines { autoreleasepool { indexLine(line) } }
-        var branchLines: [ObjectIdentifier: [GILine]] = [:]
-        for line in lines { branchLines[branchKey(line), default: []].append(line) }
+        // Most drawing lines cover only a small part of their branch's history.
+        // Bucket by logical layer, which stays fixed when bend spacing changes.
+        let bucketHeight: UInt = 64
+        struct BranchRows: Hashable {
+            let branch: ObjectIdentifier
+            let bucket: UInt
+        }
+        var branchLines: [BranchRows: [GILine]] = [:]
+        for line in lines {
+            let path = nodes(for: line)
+            guard path.count > 1, let first = path.first, let last = path.last else { continue }
+            let branch = branchKey(line)
+            for bucket in (first.layer.index / bucketHeight)...(last.layer.index / bucketHeight) {
+                branchLines[BranchRows(branch: branch, bucket: bucket), default: []].append(line)
+            }
+        }
         var existingCrossings: [Crossing: Bool] = [:]
         var changed: Bool
         repeat {
@@ -393,8 +434,13 @@ public final class GICompactCurvePlanner: NSObject {
                                     if let cached = existingCrossings[crossing] {
                                         existing = cached
                                     } else {
-                                        existing = (branchLines[branch] ?? []).contains { original in
-                                            original !== line && existingCrossing(nodes: nodes, edge: edge, otherNodes: self.nodes(for: original))
+                                        let original = self.curve(nodes: nodes, span: NSRange(location: edge - 1, length: 1))
+                                        let buckets = (nodes[edge - 1].layer.index / bucketHeight)...(nodes[edge].layer.index / bucketHeight)
+                                        existing = buckets.contains { bucket in
+                                            let nearby = branchLines[BranchRows(branch: branch, bucket: bucket)] ?? []
+                                            return nearby.contains { other in
+                                                other !== line && existingCrossing(original: original, nodes: nodes, edge: edge, otherNodes: self.nodes(for: other))
+                                            }
                                         }
                                         existingCrossings[crossing] = existing
                                     }

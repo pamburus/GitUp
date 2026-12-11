@@ -1188,6 +1188,16 @@ struct GraphLayoutTests {
         #expect(search.findLane(in: NSRange(location: 10, length: 3), occupied: [:], crossings: [:], projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: true) == 6)
     }
 
+    @Test("A full satellite corridor terminates after relaxing side room")
+    func fullSatelliteCorridor() {
+        let preference = GICompactLanePreference(satelliteSourceLane: 2, trunkLane: 2, trunkOrigin: 2,
+                                                ancestorFan: false, projectedLabelPadding: false, incomingLane: nil)
+        let search = GICompactLaneSearch(preference: preference, ancestorFan: false, trunkOrigin: 2, trunkCount: 1, spacing: 4)
+        let rows = NSIndexSet(index: 10)
+        #expect(search.findLane(in: NSRange(location: 10, length: 1), occupied: [0: rows, 1: rows], crossings: [:],
+                                projectedTip: false, projectedLabelPadding: false, titleRow: 10, siblingRoom: nil, excludeTrunks: true) == nil)
+    }
+
     @Test("Swift lane search requests spacing retry for a full integration corridor")
     func swiftLaneSearchRetriesFullCorridor() {
         let search = laneSearch(GICompactLanePreference(sourceLane: 5, owned: true, incomingLane: 9), trunks: 2)
