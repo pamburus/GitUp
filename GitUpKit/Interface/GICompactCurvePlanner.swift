@@ -42,6 +42,14 @@ public final class GICompactCurvePlanner: NSObject {
         plan(lines: lines, layers: layers)
     }
 
+    // Row spacing changes geometry while preserving node ownership and lanes.
+    func replan(lines: [GILine], layers: [GILayer]) {
+        alignedCurves.removeAll(keepingCapacity: true)
+        plannedSpans.removeAll(keepingCapacity: true)
+        alignmentConstraints.removeAll(keepingCapacity: true)
+        plan(lines: lines, layers: layers)
+    }
+
     @objc public func spans(for line: GILine) -> [NSValue] {
         ranges(for: line).map { NSValue(range: $0) }
     }

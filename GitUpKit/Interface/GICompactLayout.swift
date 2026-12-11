@@ -274,22 +274,56 @@ public final class GICompactLayout: NSObject {
 
     @objc public static func finalCurvePlanner(lines: [GILine], layers: [GILayer],
                                                mutation: any GICompactLayoutMutation) -> GICompactCurvePlanner {
-        // Preserve the selected columns while providing blank rows for bends.
-        // Replanning can expose a different adjacent span after room is added.
-        // Positions increase monotonically with fixed columns; once every
-        // adjacent gap can hold the graph's width, no further room is needed.
+        let planner = GICompactCurvePlanner(lines: lines, layers: layers)
+        var lowerX: CGFloat = 0
+        var upperX: CGFloat = 0
+        for layer in layers {
+            // Column placement sorts the nodes in each layer.
+            if let first = layer.nodes.first as? GINode { lowerX = min(lowerX, first.x) }
+            if let last = layer.nodes.last as? GINode { upperX = max(upperX, last.x) }
+        }
+        // Merge prefixes can span up to 2√2 times their width. Include the
+        // neighboring routes that could enter the affected interval.
+        let reach = Int(ceil(2 * sqrt(2) * (upperX - lowerX))) + 1
+        var candidates = lines
+        var localEnds: Set<Int>?
         while true {
-            let final: GICompactCurvePlanner? = autoreleasepool {
-                let planner = GICompactCurvePlanner(lines: lines, layers: layers)
-                let rows = GICompactBendSpacing.rows(lines: lines, layers: layers, planner: planner)
-                var changed = false
-                for (layer, row) in zip(layers, rows) where row - layer.y > 0.001 {
-                    mutation.place(layer: layer, row: row)
-                    changed = true
+            let changes: Set<Int> = autoreleasepool {
+                let rows = GICompactBendSpacing.rows(lines: candidates, layers: layers, planner: planner, allowedEnds: localEnds)
+                var changedGaps: Set<Int> = []
+                var previousShift: CGFloat = 0
+                for (index, layer) in layers.enumerated() {
+                    let shift = rows[index] - layer.y
+                    if shift - previousShift > 0.001 { changedGaps.insert(index) }
+                    if shift > 0.001 { mutation.place(layer: layer, row: rows[index]) }
+                    previousShift = shift
                 }
-                return changed ? nil : planner
+                return changedGaps
             }
-            if let final { return final }
+            if changes.isEmpty && localEnds == nil {
+                return planner
+            }
+
+            candidates = lines
+            localEnds = nil
+            var window = IndexSet()
+            for end in changes {
+                window.insert(integersIn: max(0, end - reach)...min(layers.count - 1, end + reach))
+                if window.count >= layers.count / 2 { break }
+            }
+            if !window.isEmpty && window.count < layers.count / 2 {
+                var nearby: Set<ObjectIdentifier> = []
+                for row in window {
+                    for case let line as GILine in layers[row].lines { nearby.insert(ObjectIdentifier(line)) }
+                }
+                if nearby.count < lines.count {
+                    candidates = lines.filter { nearby.contains(ObjectIdentifier($0)) }
+                    localEnds = changes
+                }
+            }
+            // A local pass can settle existing gaps. Only a full pass may
+            // establish convergence and supply the graph's rendering plan.
+            autoreleasepool { planner.replan(lines: candidates, layers: layers) }
         }
     }
 }
