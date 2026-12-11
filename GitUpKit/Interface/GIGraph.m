@@ -37,6 +37,8 @@
   NSMutableArray* _nodesWithReferences;
   NSDictionary<NSNumber*, GIBranch*>* _compactCommitBranches;
   NSDictionary<NSNumber*, NSNumber*>* _compactMinimumRows;
+  GICompactCurvePlanner* _compactCurvePlanner;
+  NSData* _plannedCoordinates;
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options {
@@ -60,7 +62,9 @@
     if (_options & kGIGraphOption_CompactLayout) {
       [self _relaxCompactCommitRows];
       // Relaxation can replace every layer. Plan bends only on the final topology.
-      _size.height = [GICompactLayout applyBendSpacingWithLines:_lines layers:_layers mutation:self];
+      _compactCurvePlanner = [GICompactLayout finalCurvePlannerWithLines:_lines layers:_layers mutation:self];
+      _size.height = ((GILayer*)_layers.lastObject).y;
+      _plannedCoordinates = [self _compactCoordinates];
     }
 #if __GI_HAS_APPKIT__
     [self _computeNodeAndLineColors];
@@ -76,6 +80,25 @@
   free(_mapping);
 
   _history = nil;
+}
+
+// A graph normally keeps its layout for its lifetime. Private layout callers
+// can reposition nodes and layers, so validate the snapshot on view attachment.
+- (NSData*)_compactCoordinates {
+  NSMutableData* data = [NSMutableData dataWithLength:(_nodes.count + _layers.count) * sizeof(CGFloat)];
+  CGFloat* next = data.mutableBytes;
+  for (GINode* node in _nodes) *next++ = node.x;
+  for (GILayer* layer in _layers) *next++ = layer.y;
+  return data;
+}
+
+- (GICompactCurvePlanner*)compactCurvePlanner {
+  NSData* coordinates = [self _compactCoordinates];
+  if (![_plannedCoordinates isEqualToData:coordinates]) {
+    _compactCurvePlanner = [[GICompactCurvePlanner alloc] initWithGraph:self];
+    _plannedCoordinates = coordinates;
+  }
+  return _compactCurvePlanner;
 }
 
 - (BOOL)isEmpty {

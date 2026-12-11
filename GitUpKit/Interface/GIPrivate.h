@@ -26,6 +26,12 @@ extern const char* GIDiffViewMissingNewlinePlaceholder;
 
 extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger deletedCount, CFIndex deletedLength, CFRange* deletedRange, const char* addedBytes, NSUInteger addedCount, CFIndex addedLength, CFRange* addedRange);  // Assumes UTF-8 buffers
 
+@class GICompactCurvePlanner;
+
+@interface GIGraph ()
+- (GICompactCurvePlanner*)compactCurvePlanner;
+@end
+
 @interface GINode ()
 #if __GI_HAS_APPKIT__
 @property(nonatomic, strong) NSColor* color;

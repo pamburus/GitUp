@@ -92,7 +92,6 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 @implementation GIGraphView {
   NSDateFormatter* _dateFormatter;
   CGFloat _horizontalInset;
-  NSDictionary<NSValue*, NSArray<NSValue*>*>* _compactSpans;
   GICompactCurvePlanner* _compactCurvePlanner;
 }
 
@@ -129,7 +128,6 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 
   [_graph release];
   [_dateFormatter release];
-  [_compactSpans release];
   [_compactCurvePlanner release];
 
   [super dealloc];
@@ -203,16 +201,14 @@ static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 #pragma mark - Properties
 
 - (void)_updateView {
-  [_compactSpans release];
   [_compactCurvePlanner release];
-  _compactSpans = nil;
   _compactCurvePlanner = nil;
   CGFloat titleSpacing = kTitleSpacing + kSpacingY;
   CGFloat titleWidth = 0;
   _horizontalInset = kSpacingX;
   GICompactViewMetrics* compactMetrics = nil;
   if (_graph.options & kGIGraphOption_CompactLayout) {
-    [self _updateCompactSpans];
+    _compactCurvePlanner = [[_graph compactCurvePlanner] retain];
     compactMetrics = [[GICompactViewMetrics alloc] initWithNodes:_graph.nodes graphSize:_graph.size titleSize:[GICompactBranchTitles sizeFor:_graph.branches]];
     _horizontalInset = compactMetrics.horizontalInset;
   }
@@ -1070,13 +1066,12 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
   }
 }
 
-- (void)_updateCompactSpans {
-  _compactCurvePlanner = [[GICompactCurvePlanner alloc] initWithGraph:_graph];
+- (NSDictionary*)compactSpans {
   NSMutableDictionary<NSValue*, NSArray<NSValue*>*>* spans = [NSMutableDictionary dictionary];
   for (GILine* line in _graph.lines) {
     spans[[NSValue valueWithNonretainedObject:line]] = [_compactCurvePlanner spansFor:line];
   }
-  _compactSpans = [spans copy];
+  return spans;
 }
 
 - (void)_drawCompactLine:(GILine*)line inContext:(CGContextRef)context clampedToRect:(CGRect)dirtyRect {
