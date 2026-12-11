@@ -14,15 +14,15 @@ public final class GICompactLaneReservations: NSObject {
     }
 
     @objc public func reserve(lane: CGFloat, row: UInt) {
+        rows(for: lane).add(Int(row))
+    }
+
+    func rows(for lane: CGFloat) -> NSMutableIndexSet {
         let key = NSNumber(value: Double(lane))
-        let rows: NSMutableIndexSet
-        if let existing = occupiedRows[key] as? NSMutableIndexSet {
-            rows = existing
-        } else {
-            rows = NSMutableIndexSet()
-            occupiedRows[key] = rows
-        }
-        rows.add(Int(row))
+        if let existing = occupiedRows[key] as? NSMutableIndexSet { return existing }
+        let rows = NSMutableIndexSet()
+        occupiedRows[key] = rows
+        return rows
     }
 
     /// Placement has already reserved each real/dummy node on this lane.
