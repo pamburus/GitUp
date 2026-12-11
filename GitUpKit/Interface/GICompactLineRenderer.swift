@@ -32,8 +32,8 @@ public final class GICompactLineRenderer: NSObject {
                 // Keep the real edge's width through all intervening dummy waits.
                 trunkStroke = line.isBranchMainLine
                 if child.parentCount > 0, child.parent(at: 0) === nodes[span.location + 1],
-                   let continuation = child.compactFirstParentIsTrunkContinuation {
-                    trunkStroke = continuation.boolValue
+                   child.compactFirstParentIsTrunkContinuation {
+                    trunkStroke = true
                 }
             }
             if child === firstReal { prefix = false }
