@@ -415,6 +415,11 @@
                                                         <action selector="toggleCompactHistoryLayout:" target="-1" id="cHL-02-act"/>
                                                     </connections>
                                                 </menuItem>
+                                                <menuItem title="Group Active Branches" id="gAB-01-opt">
+                                                    <connections>
+                                                        <action selector="toggleGroupActiveBranches:" target="-1" id="gAB-02-act"/>
+                                                    </connections>
+                                                </menuItem>
                                                 <menuItem isSeparatorItem="YES" id="cHL-03-sep"/>
                                                 <menuItem title="Virtual Branch Tips" keyEquivalent="V" id="Ne2-cw-7dM">
                                                     <connections>

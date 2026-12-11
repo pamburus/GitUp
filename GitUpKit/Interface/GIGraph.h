@@ -24,7 +24,8 @@ typedef NS_OPTIONS(NSUInteger, GIGraphOptions) {
   kGIGraphOption_SkipStandaloneTagTips = (1 << 2),
   kGIGraphOption_SkipStandaloneRemoteBranchTips = (1 << 3),
   kGIGraphOption_PreserveUpstreamRemoteBranchTips = (1 << 4),
-  kGIGraphOption_CompactLayout = (1 << 5)
+  kGIGraphOption_CompactLayout = (1 << 5),
+  kGIGraphOption_GroupActiveBranches = (1 << 6)
 };
 
 @interface GIGraph : NSObject

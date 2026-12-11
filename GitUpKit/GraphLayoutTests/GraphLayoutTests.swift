@@ -1675,6 +1675,24 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Long histories with repeated cross-merges occupy adjacent trunk slots")
+    func frequentlyMergedTrunkOrder() throws {
+        let notation = "a0 - a1\nb0 - b1\na2(a1,b1)\nb2(b1,a2)\na3(a2,b2) - a4<one>\nb3(b2,a3) - b4<two>\nf0(a1)<feature>\ng0(b1)<other>"
+        try withGraph(notation, compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranked = try ["a4", "f0", "b4", "g0"].map { name in
+                let tip = try #require(history.mockCommit(withName: name))
+                return try #require(branches.first { $0.tipNode.commit === tip })
+            }
+            let ownership = GICompactBranchOwnership(trunkBranches: ranked, lengths: [:], groupActiveBranches: true)
+            let order = ownership.displayBranches
+            let first = try #require(order.firstIndex(of: ranked[0]))
+            let second = try #require(order.firstIndex(of: ranked[2]))
+            #expect(abs(first - second) == 1)
+            #expect(Set(order) == Set(ranked))
+        }
+    }
+
     @Test("Swift sibling ordering leaves merge paths in their ranked slots")
     func swiftSiblingOrderingPreservesMergeSlots() throws {
         let main = "r0 - a1(r0)" + (2...8).map { " - a\($0)" }.joined() + "<main>"

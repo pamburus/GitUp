@@ -33,10 +33,10 @@ public final class GICompactLayout: NSObject {
         let tips: GICompactTipClassification
         let grouping: GICompactSideGroups
 
-        init(branches: [GIBranch]) {
+        init(branches: [GIBranch], groupActiveBranches: Bool = false) {
             ranking = GICompactBranchRanking(branches: branches)
             selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
-            ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+            ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths, groupActiveBranches: groupActiveBranches)
             tips = GICompactTipClassification(rankedBranches: ranking.rankedBranches, owningBranches: ownership.owningBranches)
             grouping = GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
         }
@@ -56,7 +56,14 @@ public final class GICompactLayout: NSObject {
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
         mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult {
-        let plan = BranchPlan(branches: branches)
+        placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches, groupActiveBranches: false, mutation: mutation)
+    }
+
+    @objc public static func placeColumns(
+        nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
+        groupActiveBranches: Bool, mutation: any GICompactLayoutMutation
+    ) -> GICompactLayoutResult {
+        let plan = BranchPlan(branches: branches, groupActiveBranches: groupActiveBranches)
         var fullCorridors: [ObjectIdentifier: CGFloat] = [:]
         var spacing: UInt = 4
         while true {
