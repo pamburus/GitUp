@@ -661,9 +661,9 @@ const NSInteger GICompactDefaultTipLimit = 5;
                                 GCHistoryCommit* parent = node.commit.parents.firstObject;
                                 GIBranch* owner = _compactCommitBranches[@(node.commit.autoIncrementID)];
                                 GIBranch* parentOwner = parent ? _compactCommitBranches[@(parent.autoIncrementID)] : nil;
-                                BOOL linearBranchEdge = node.commit.parents.count == 1 &&
-                                                        [branchHistory containsIndex:node.commit.autoIncrementID];
-                                if ((owner && owner == parentOwner) || linearBranchEdge) {
+                                // A merge on a named branch continues through parent zero.
+                                // The renderer checks the edge's parent index separately.
+                                if ((owner && owner == parentOwner) || [branchHistory containsIndex:node.commit.autoIncrementID]) {
                                   node.compactFirstParentIsTrunkContinuation = YES;
                                 }
                               }

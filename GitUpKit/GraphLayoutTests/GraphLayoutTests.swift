@@ -178,6 +178,16 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A merged remote topic keeps its first-parent stroke through its own merge")
+    func remoteTopicMergeStroke() throws {
+        let commits = "a0 - a1 - a2 - a3 - a4 - a5 - a6 - a7 - a8\nt0(a0) - t1 - t2(t1,a2)[origin/topic]\nm0(a8,t2)<main>"
+        try withGraph(commits) { graph, history in
+            let merge = try #require(graph.node(for: history.mockCommit(withName: "t2")))
+            #expect(merge.parentCount == 2)
+            #expect(merge.compactFirstParentIsTrunkContinuation)
+        }
+    }
+
     private func compactLineBitmap(line: GILine, graph: GIGraph, dirtyRect: CGRect = CGRect(x: 0, y: 0, width: 512, height: 512), color: (GINode) -> NSColor) throws -> CGContext {
         let context = try #require(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 512 * 4,
                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
