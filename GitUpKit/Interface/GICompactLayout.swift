@@ -25,6 +25,23 @@ public final class GICompactLayoutResult: NSObject {
 /// Coordinates compact placement, including retries for crowded trunk corridors.
 @objc(GICompactLayout)
 public final class GICompactLayout: NSObject {
+    // Corridor retries change lane coordinates but share the same history.
+    private struct BranchPlan {
+        let ranking: GICompactBranchRanking
+        let selection: GICompactBranchSelection
+        let ownership: GICompactBranchOwnership
+        let tips: GICompactTipClassification
+        let grouping: GICompactSideGroups
+
+        init(branches: [GIBranch]) {
+            ranking = GICompactBranchRanking(branches: branches)
+            selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
+            ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
+            tips = GICompactTipClassification(rankedBranches: ranking.rankedBranches, owningBranches: ownership.owningBranches)
+            grouping = GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
+        }
+    }
+
     /// Release each pass's temporary tables before retrying, matching the
     /// original autorelease-pool boundary and geometric spacing growth.
     @objc public static func compute(
@@ -39,10 +56,11 @@ public final class GICompactLayout: NSObject {
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
         mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult {
+        let plan = BranchPlan(branches: branches)
         var spacing: UInt = 4
         while true {
             let result = autoreleasepool {
-                placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches, spacing: spacing, mutation: mutation)
+                placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches, plan: plan, spacing: spacing, mutation: mutation)
             }
             if let result { return result }
             spacing &*= 2
@@ -55,7 +73,7 @@ public final class GICompactLayout: NSObject {
         spacing: UInt, mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult? {
         guard let columns = placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches,
-                                         spacing: spacing, mutation: mutation) else { return nil }
+                                         plan: BranchPlan(branches: branches), spacing: spacing, mutation: mutation) else { return nil }
         return finish(columns, lines: lines, layers: layers, mutation: mutation)
     }
 
@@ -68,15 +86,15 @@ public final class GICompactLayout: NSObject {
 
     private static func placeColumns(
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
-        spacing: UInt, mutation: any GICompactLayoutMutation
+        plan: BranchPlan, spacing: UInt, mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult? {
         guard !layers.isEmpty else {
             return GICompactLayoutResult(size: .zero, owningBranches: [:], orderedBranches: branches)
         }
-        let ranking = GICompactBranchRanking(branches: branches)
-        let selection = GICompactBranchSelection(rankedBranches: ranking.rankedBranches)
-        let ownership = GICompactBranchOwnership(trunkBranches: selection.trunkBranches, lengths: ranking.lengths)
-        let tips = GICompactTipClassification(rankedBranches: ranking.rankedBranches, owningBranches: ownership.owningBranches)
+        let ranking = plan.ranking
+        let selection = plan.selection
+        let ownership = plan.ownership
+        let tips = plan.tips
         let trunks = GICompactTrunkPlacement(displayBranches: ownership.displayBranches, owningBranches: ownership.owningBranches,
                                             satelliteCount: UInt(selection.satelliteBranches.count),
                                             projectedTipCount: tips.projectedTipCount, spacing: spacing)
@@ -104,7 +122,7 @@ public final class GICompactLayout: NSObject {
             titlePadding.insert(NSNumber(value: Double(line.x - 1)))
         }
 
-        let grouping = GICompactSideGroups(ranking: ranking, selection: selection, ownership: ownership, tips: tips)
+        let grouping = plan.grouping
         var positioned: Set<GILine> = []
         func applyWaits(_ waits: [NSNumber: NSNumber], to line: GILine) {
             let path = line.nodes as? [GINode] ?? []
