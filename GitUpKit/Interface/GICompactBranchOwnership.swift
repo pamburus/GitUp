@@ -92,6 +92,7 @@ public final class GICompactBranchOwnership: NSObject {
         var links = Array(repeating: [Int: Int](), count: branches.count)
         var merges = Array(repeating: 0, count: branches.count)
         var lengths = Array(repeating: 0, count: branches.count)
+        var forks: [Int: Int] = [:]
         for (index, branch) in branches.enumerated() {
             var commit = branch.tipNode?.commit
             while let current = commit, owners[current.autoIncrementID] === branch {
@@ -106,6 +107,9 @@ public final class GICompactBranchOwnership: NSObject {
                     }
                 }
                 commit = parents.first
+            }
+            if let commit, let owner = owners[commit.autoIncrementID] {
+                forks[index] = indices[ObjectIdentifier(owner)]
             }
         }
 
@@ -139,18 +143,34 @@ public final class GICompactBranchOwnership: NSObject {
         let others = branches.indices.filter { !promoted.contains($0) }
         var left: [GIBranch] = []
         var right: [GIBranch] = []
+        var neighbours: [Int: [GIBranch]] = [:]
         var onLeft: [ObjectIdentifier: Bool] = [:]
         for index in others {
             let branch = branches[index]
             let key = ObjectIdentifier(branch)
-            // Nested topics follow their fork. Sending the two to opposite
-            // sides would introduce a connector across the whole graph.
+            if let fork = forks[index], promoted.contains(fork) {
+                neighbours[fork, default: []].append(branch)
+                continue
+            }
             let useLeft = topicOwners[key].flatMap { onLeft[$0] } ?? (left.count <= right.count)
             onLeft[key] = useLeft
             if useLeft { left.append(branch) }
             else { right.append(branch) }
         }
-        return left.reversed() + result + right
+        // Keep each chain of directly merging long-lived branches adjacent.
+        // Place its topics at the end of that chain, beside their fork group.
+        var clustered: [GIBranch] = []
+        var topics: [GIBranch] = []
+        for (position, branch) in result.enumerated() {
+            clustered.append(branch)
+            guard let index = indices[ObjectIdentifier(branch)] else { continue }
+            topics += neighbours[index] ?? []
+            if position + 1 < result.count,
+               let next = indices[ObjectIdentifier(result[position + 1])], links[index][next] != nil { continue }
+            clustered += topics
+            topics.removeAll(keepingCapacity: true)
+        }
+        return left.reversed() + clustered + right
     }
 }
 

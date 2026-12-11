@@ -28,7 +28,9 @@ public final class GICompactBranchSelection: NSObject {
         // Local references claim their first-parent histories before remote tips,
         // even when a remote path ranks ahead of its local trunk.
         for branch in rankedBranches {
-            if let tip = tip(of: branch), !(tip.localBranches?.isEmpty ?? true) {
+            // A deferred local tip belongs near its fork. Reserving a trunk
+            // column for it widens unrelated connectors above its first row.
+            if branch.tipNode.layer.index == 0, let tip = tip(of: branch), !(tip.localBranches?.isEmpty ?? true) {
                 addTrunk(branch, tip: tip)
             }
         }

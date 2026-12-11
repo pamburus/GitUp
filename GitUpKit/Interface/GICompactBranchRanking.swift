@@ -48,6 +48,56 @@ public final class GICompactBranchRanking: NSObject {
     }
 }
 
+/// Reserve available rows for merge approaches using the visible DAG. The
+/// earliest and latest legal rows bound every move, so a side path cannot
+/// extend the history or pass its fork. Only delayed commits need overrides.
+@objc(GICompactHistoryRows)
+public final class GICompactHistoryRows: NSObject {
+    @objc public static func delays(ordered: [GCHistoryCommit], tips: [GCHistoryCommit],
+                                    starts: [NSNumber: NSNumber]) -> [NSNumber: NSNumber] {
+        var earliest: [UInt: Int] = [:]
+        var trunk = Set<UInt>()
+        for tip in tips {
+            var commit: GCHistoryCommit? = tip
+            while let current = commit, trunk.insert(current.autoIncrementID).inserted {
+                commit = current.parents.first as? GCHistoryCommit
+            }
+        }
+        for commit in ordered {
+            let id = commit.autoIncrementID
+            let row = max(earliest[id] ?? 0, starts[NSNumber(value: id)]?.intValue ?? 0)
+            earliest[id] = row
+            for case let parent as GCHistoryCommit in commit.parents {
+                earliest[parent.autoIncrementID] = max(earliest[parent.autoIncrementID] ?? 0, row + 1)
+            }
+        }
+        var latest = earliest
+        for commit in ordered.reversed() where !trunk.contains(commit.autoIncrementID) {
+            let parents = commit.parents as? [GCHistoryCommit] ?? []
+            if let bound = parents.compactMap({ latest[$0.autoIncrementID] }).min() {
+                latest[commit.autoIncrementID] = bound - 1
+            }
+        }
+        var rows = earliest
+        var delays: [NSNumber: NSNumber] = [:]
+        for commit in ordered {
+            let id = commit.autoIncrementID
+            let row = rows[id] ?? 0
+            if row > earliest[id, default: 0] { delays[NSNumber(value: id)] = NSNumber(value: row) }
+            for (index, parent) in (commit.parents as? [GCHistoryCommit] ?? []).enumerated() {
+                let key = parent.autoIncrementID
+                // Put an unowned merge side path within its available interval.
+                // Leave the named first-parent histories in their original rows.
+                let bound = latest[key, default: row + 1]
+                let slack = max(0, bound - row - 1)
+                let delay = index > 0 && !trunk.contains(key) ? slack / 2 : 0
+                rows[key] = max(rows[key, default: 0], min(bound, row + 1 + delay))
+            }
+        }
+        return delays
+    }
+}
+
 /// Select row-zero branches after visibility filters, then fit other leaves
 /// against their visible parents without changing the commit DAG.
 @objc(GICompactTipPromotion)
@@ -56,19 +106,29 @@ public final class GICompactTipPromotion: NSObject {
     @objc public let localLabels: IndexSet
     @objc public let protectedTips: IndexSet
 
-    @objc public init(branches: [GIBranch], nodes: [GINode], limit: Int) {
-        let named = branches.filter { branch in
-            let tip = branch.tipNode.commit
-            return !(tip?.localBranches?.isEmpty ?? true) || !(tip?.remoteBranches?.isEmpty ?? true)
+    @objc public init(tips candidates: [GCHistoryCommit], ordered: [GCHistoryCommit], limit: Int) {
+        let named = candidates.filter { !($0.localBranches?.isEmpty ?? true) || !($0.remoteBranches?.isEmpty ?? true) }
+        let visible = Set(ordered.map(\.autoIncrementID))
+        var lengths: [UInt: Int] = [:]
+        for commit in ordered.reversed() {
+            let parent = commit.parents.first as? GCHistoryCommit
+            lengths[commit.autoIncrementID] = 1 + (parent.flatMap { lengths[$0.autoIncrementID] } ?? 0)
         }
-        let ranked = GICompactBranchRanking(branches: named).rankedBranches
-        let tips = Set(named.map { $0.tipNode.commit.autoIncrementID })
+        func identity(_ commit: GCHistoryCommit) -> String {
+            let refs = (commit.localBranches ?? []) + (commit.remoteBranches ?? [])
+            return refs.compactMap { ($0 as? GCReference)?.fullName }.min() ?? commit.sha1
+        }
+        let ranked = named.sorted {
+            let a = lengths[$0.autoIncrementID] ?? 0, b = lengths[$1.autoIncrementID] ?? 0
+            return a == b ? identity($0) < identity($1) : a > b
+        }
+        let tips = Set(named.map(\.autoIncrementID))
         var owners: [UInt: Int] = [:]
         var counts = Array(repeating: 0, count: ranked.count)
         var activity = counts
         var exempt = Set<Int>()
-        for (index, branch) in ranked.enumerated() {
-            var commit = branch.tipNode.commit
+        for (index, tip) in ranked.enumerated() {
+            var commit: GCHistoryCommit? = tip
             while let current = commit, owners[current.autoIncrementID] == nil {
                 owners[current.autoIncrementID] = index
                 counts[index] += 1
@@ -83,10 +143,9 @@ public final class GICompactTipPromotion: NSObject {
                    children.filter({ ($0.parents.first as? GCHistoryCommit) === commit }).count > 1 { break }
             }
         }
-        let real = nodes.filter { !$0.isDummy }
-        for node in real where node.commit.parents.count > 1 {
-            let parents = node.commit.parents as? [GCHistoryCommit] ?? []
-            if let owner = owners[node.commit.autoIncrementID] { activity[owner] += parents.count - 1 }
+        for commit in ordered where commit.parents.count > 1 {
+            let parents = commit.parents as? [GCHistoryCommit] ?? []
+            if let owner = owners[commit.autoIncrementID] { activity[owner] += parents.count - 1 }
             for parent in parents.dropFirst() {
                 if let owner = owners[parent.autoIncrementID] { activity[owner] += 1 }
             }
@@ -96,17 +155,18 @@ public final class GICompactTipPromotion: NSObject {
             (activity[index] >= 2 || counts[index] >= max(8, 2 * mean)) {
             exempt.insert(index)
         }
-        let permanent = Set(exempt.map { ranked[$0].tipNode.commit.autoIncrementID })
+        let permanent = Set(exempt.map { ranked[$0].autoIncrementID })
         protectedTips = IndexSet(permanent.map { Int($0) })
         var deferred = Set<UInt>()
         var labels = IndexSet()
         for virtual in [false, true] {
-            let candidates = named.map(\.tipNode).compactMap { $0 }.filter {
-                $0.isDummy == virtual && !permanent.contains($0.commit.autoIncrementID)
-            }.sorted { $0.commit.reverseTimeCompare($1.commit) == .orderedAscending }
-            for tip in candidates.dropFirst(limit) {
-                labels.insert(Int(tip.commit.autoIncrementID))
-                if !virtual { deferred.insert(tip.commit.autoIncrementID) }
+            let eligible = named.filter { commit in
+                let hasChild = (commit.children as? [GCHistoryCommit] ?? []).contains { visible.contains($0.autoIncrementID) }
+                return hasChild == virtual && !permanent.contains(commit.autoIncrementID)
+            }.sorted { $0.reverseTimeCompare($1) == .orderedAscending }
+            for tip in eligible.dropFirst(limit) {
+                labels.insert(Int(tip.autoIncrementID))
+                if !virtual { deferred.insert(tip.autoIncrementID) }
             }
         }
 
@@ -114,11 +174,17 @@ public final class GICompactTipPromotion: NSObject {
         // each private tail its latest feasible start while keeping forks fixed.
         var latest: [UInt: Int] = [:]
         var starts: [NSNumber: NSNumber] = [:]
-        for node in real.reversed() {
-            guard let commit = node.commit else { continue }
+        var earliest: [UInt: Int] = [:]
+        for commit in ordered {
+            let row = earliest[commit.autoIncrementID] ?? 0
+            for case let parent as GCHistoryCommit in commit.parents {
+                earliest[parent.autoIncrementID] = max(earliest[parent.autoIncrementID] ?? 0, row + 1)
+            }
+        }
+        for commit in ordered.reversed() {
             let id = commit.autoIncrementID
-            var row = Int(node.layer.index)
-            if let owner = owners[id], deferred.contains(ranked[owner].tipNode.commit.autoIncrementID),
+            var row = earliest[id] ?? 0
+            if let owner = owners[id], deferred.contains(ranked[owner].autoIncrementID),
                commit.children.count <= 1,
                let parents = commit.parents as? [GCHistoryCommit],
                let earliestParent = parents.compactMap({ latest[$0.autoIncrementID] }).min() {
