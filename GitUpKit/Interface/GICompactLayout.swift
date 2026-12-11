@@ -190,6 +190,14 @@ public final class GICompactLayout: NSObject {
                     siblingRoom: siblingRoom, excludeTrunks: !line.isBranchMainLine || anchor != nil)
             }
             var selected = findLane(preference)
+            // A distant free lane inside a crowded corridor can cut across all
+            // the intervening paths. Keep the ordinary temporary placement and
+            // score gaps once the other lines have their final positions below.
+            if anchor == nil, tip === line.branch.tipNode, owners[NSNumber(value: tip.commit.autoIncrementID)] == nil,
+               preference.upperBound < .greatestFiniteMagnitude,
+               selected?.doubleValue != Double(preference.preferredLane) {
+                selected = findLane(GICompactLanePreference(sourceLane: preference.sourceLane, owned: false, incomingLane: nil))
+            }
             // A bounded integration should first benefit from normal trunk widening.
             // If the same line fails again without gaining room, its temporary
             // endpoint moved with the trunk. Search the rest of that trunk corridor.
@@ -251,7 +259,18 @@ public final class GICompactLayout: NSObject {
                 to: CGPoint(x: destination.x, y: destination.layer.y)) { route in
                     obstacles.crossings(route: route, excluding: line)
                 }
-            if corridor.blocksInsertion(at: lane) { continue }
+            if corridor.blocksInsertion(at: lane) {
+                guard source === line.branch.tipNode else { continue }
+                let start = CGPoint(x: source.x, y: source.layer.y)
+                let end = CGPoint(x: destination.x, y: destination.layer.y)
+                let current = GICompactConnectorRoute(source: start, destination: end, lane: path[1].x)
+                let candidate = GICompactConnectorRoute(source: start, destination: end, lane: lane - 0.5)
+                let before = obstacles.crossings(route: current, excluding: line)
+                let after = obstacles.crossings(route: candidate, excluding: line)
+                // With equal crossing scores the interior gap removes the
+                // reversal without adding a predicted intersection.
+                guard after <= before else { continue }
+            }
             insertColumn(lane)
             corridor.insertColumn(at: lane)
             obstacles.insertColumn(at: lane)

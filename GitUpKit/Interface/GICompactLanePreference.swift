@@ -84,6 +84,18 @@ public final class GICompactLanePreference: NSObject {
         let directParent = destination?.commit.flatMap { target in
             parents.dropFirst().contains { $0.isEqual(to: target) } ? target : nil
         }
+        // A remote tip's pure merge connector can have a positioned source
+        // without a trunk owner. Search toward its direct parent first.
+        if sourceOwner == nil, nodes.first === line.branch.tipNode, !path.isEmpty, path.allSatisfy(\.isDummy),
+           let parent = directParent, let owner = owners[NSNumber(value: parent.autoIncrementID)] {
+            let target = CGFloat(owner.doubleValue)
+            if abs(target - source) >= 2 {
+                self.init(preferred: source + (target > source ? 1 : -1),
+                          lower: min(source, target) + 1, upper: max(source, target) - 1,
+                          source: source, spinOff: false)
+                return
+            }
+        }
         var incoming = sourceOwner == nil ? nil : directParent.flatMap { owners[NSNumber(value: $0.autoIncrementID)] }
         if let lane = incoming, abs(lane.doubleValue - source) < 0.000001 { incoming = nil }
         // When a side path rejoins its source trunk through a first parent,

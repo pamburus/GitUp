@@ -2226,6 +2226,52 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A remote merge's waiting lane stays inside its direct second-parent corridor", arguments: [-1.0, 1.0])
+    func remoteMergeWaitUsesDirectParent(direction: Double) throws {
+        let main = "r0 - a1(r0)" + (2...20).map { " - a\($0)" }.joined() + "<main>"
+        try withGraph(main + "\nf0(a1) - f1\nm0(f1,a2)[origin/topic]", virtual: true) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m0")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            let line = try #require((graph.lines as? [GILine])?.first {
+                !$0.isBranchMainLine && ($0.nodes.first as? GINode) === source
+            })
+            let nodes = try #require(line.nodes as? [GINode])
+            let waits = Array(nodes.dropFirst().prefix(while: { $0.isDummy }))
+            #expect(!waits.isEmpty)
+            source.setValue(12.0, forKey: "x")
+            let target = 12 + direction * 8
+            let preference = GICompactLanePreference(sidePath: line, path: waits,
+                owners: [NSNumber(value: parent.commit.autoIncrementID): NSNumber(value: target)])
+            #expect(preference.lowerBound > min(source.x, target))
+            #expect(preference.upperBound < max(source.x, target))
+        }
+    }
+
+    @Test("A remote merge between projected tips does not cross its second parent's trunk")
+    func remoteMergeBetweenProjectedTips() throws {
+        let main = (0...24).map { index in
+            "a\(index)" + ([1, 15].contains(index) ? "<ref\(index)>" : (index == 24 ? "<main>" : ""))
+        }.joined(separator: " - ")
+        try withGraph(main + "\nf0(a5) - f1\nm0(f1,a16)[origin/update]", virtual: true) { graph, history in
+            let source = try #require(graph.node(for: history.mockCommit(withName: "m0")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a16")))
+            let line = try #require((graph.lines as? [GILine])?.first {
+                !$0.isBranchMainLine && ($0.nodes.first as? GINode) === source
+            })
+            let nodes = try #require(line.nodes as? [GINode])
+            let end = try #require(nodes.firstIndex { $0 === parent })
+            let planner = try #require(graph.value(forKey: "compactCurvePlanner") as? GICompactCurvePlanner)
+            let corridor = min(source.x, parent.x)...max(source.x, parent.x)
+            for span in planner.spans(for: line).map(\.rangeValue) where span.location < end {
+                let curve = planner.curve(nodes: nodes, span: span)
+                // A cubic stays inside the convex hull of its four control points.
+                for piece in curve.segments.isEmpty ? [curve] : curve.segments {
+                    #expect([piece.start, piece.firstControl, piece.secondControl, piece.end].allSatisfy { corridor.contains($0.x) })
+                }
+            }
+        }
+    }
+
     @Test("Remote merge connectors stay between their temporary source and trunk parent")
     func remoteMergeConnectorUsesEndpointCorridor() throws {
         let main = "r0 - a1(r0)" + (2...30).map { " - a\($0)" }.joined() + "<main>"
