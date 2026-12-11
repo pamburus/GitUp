@@ -203,9 +203,10 @@ struct GraphLayoutTests {
         }
     }
 
-    @Test("A remote branch tip keeps a thick first-parent stroke on a secondary line")
-    func compactRemoteTipFirstParentStroke() throws {
-        try withGraph("r0 - a1(r0) - a2 - a3 - a4<main>\nf0(a1)[origin/stable]") { graph, history in
+    @Test("Advancing a remote tip preserves its earlier first-parent stroke", arguments: [false, true])
+    func compactRemoteTipFirstParentStroke(advanced: Bool) throws {
+        let topic = advanced ? "f0(a1) - f1 - f2[origin/stable]" : "f0(a1)[origin/stable]"
+        try withGraph("r0 - a1(r0) - a2 - a3 - a4<main>\n" + topic) { graph, history in
             let tip = try #require(graph.node(for: history.mockCommit(withName: "f0")))
             let parent = try #require(graph.node(for: history.mockCommit(withName: "a1")))
             let line = try #require(tip.primaryLine)

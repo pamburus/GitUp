@@ -18,7 +18,7 @@
 @class GCHistoryCommit, GILine, GILayer;
 
 @interface GINode : NSObject
-// True when the first-parent edge continues a compact trunk or a single-parent branch tip.
+// True when the first-parent edge continues a compact trunk or the linear history of a named branch.
 @property(nonatomic, readonly) BOOL compactFirstParentIsTrunkContinuation;
 // Horizontal graph coordinate; mutation remains internal to layout.
 @property(nonatomic, readonly) CGFloat x;
