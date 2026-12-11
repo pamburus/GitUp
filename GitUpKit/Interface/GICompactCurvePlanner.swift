@@ -103,7 +103,15 @@ public final class GICompactCurvePlanner: NSObject {
         while first + 1 < nodes.count {
             var last = ends[first] ?? first + 1
             while nodes[last].isDummy && last + 1 < nodes.count && ends[last] == nil {
-                let a = point(nodes[first]), b = point(nodes[last]), c = point(nodes[last + 1])
+                // A straight vertical wait is collinear at every row spacing.
+                let ax = nodes[first].x, bx = nodes[last].x, cx = nodes[last + 1].x
+                if ax == bx && bx == cx {
+                    last += 1
+                    continue
+                }
+                let a = CGPoint(x: ax, y: nodes[first].layer.y)
+                let b = CGPoint(x: bx, y: nodes[last].layer.y)
+                let c = CGPoint(x: cx, y: nodes[last + 1].layer.y)
                 if abs((b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x)) > 0.001 ||
                     (abs(b.x-a.x) >= 0.001 && abs(c.x-b.x) >= 0.001 &&
                      (b.x-a.x)*(c.x-b.x) < 0) { break }

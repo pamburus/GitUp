@@ -157,14 +157,13 @@ public final class GICompactLayout: NSObject {
 
         // Insertion preserves every existing column's order.
         func insertColumn(_ lane: CGFloat) {
-            let mapping = GICompactColumnInsertion(insertion: lane, nodes: nodes, lines: lines, paddingColumns: titlePadding)
-            for node in nodes {
-                mutation.place(node: node, column: CGFloat(mapping.columns[NSNumber(value: Double(node.x))]?.doubleValue ?? 0))
+            for node in nodes where node.x >= lane {
+                mutation.place(node: node, column: node.x + 1)
             }
-            for line in lines {
-                mutation.place(line: line, column: CGFloat(mapping.columns[NSNumber(value: Double(line.x))]?.doubleValue ?? 0))
+            for line in lines where line.x >= lane {
+                mutation.place(line: line, column: line.x + 1)
             }
-            titlePadding = mapping.paddingColumns
+            titlePadding = Set(titlePadding.map { $0.doubleValue >= lane ? NSNumber(value: $0.doubleValue + 1) : $0 })
         }
         let obstacles = GICompactConnectorObstacles()
         for line in lines { obstacles.append(line: line) }
