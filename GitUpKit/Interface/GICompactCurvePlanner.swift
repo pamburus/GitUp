@@ -61,7 +61,7 @@ public final class GICompactCurvePlanner: NSObject {
         // enough bend room, including extra blank rows shared with wider bends.
         // A diagonal tangent here would also select an unnecessary middle lane.
         // Opposite-side fans retain their diagonal departures and arrivals.
-        if end.y - start.y >= abs(end.x - start.x) - 0.001 {
+        if end.y - start.y >= GICompactCurve.optimalBendHeight(forWidth: end.x - start.x) - 0.001 {
             if connectionSides[ObjectIdentifier(firstNode)] != 3, span.location > 0,
                abs(nodes[span.location - 1].x - start.x) < 0.001 { entryDiagonal = false }
             if connectionSides[ObjectIdentifier(lastNode)] != 3, last + 1 < nodes.count,
@@ -105,7 +105,8 @@ public final class GICompactCurvePlanner: NSObject {
             while nodes[last].isDummy && last + 1 < nodes.count && ends[last] == nil {
                 let a = point(nodes[first]), b = point(nodes[last]), c = point(nodes[last + 1])
                 if abs((b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x)) > 0.001 ||
-                    (b.x-a.x)*(c.x-b.x) < 0 { break }
+                    (abs(b.x-a.x) >= 0.001 && abs(c.x-b.x) >= 0.001 &&
+                     (b.x-a.x)*(c.x-b.x) < 0) { break }
                 last += 1
             }
             result.append(NSRange(location: first, length: last - first))
@@ -124,7 +125,7 @@ public final class GICompactCurvePlanner: NSObject {
             var first = end - 1
             while first > 0 && nodes[first - 1].isDummy &&
                 abs(nodes[first - 1].x - waiting.x) < 0.001 &&
-                nodes[end].layer.y - nodes[first - 1].layer.y <= ceil(width) { first -= 1 }
+                nodes[end].layer.y - nodes[first - 1].layer.y <= GICompactCurve.minimumBendRows(forWidth: width) { first -= 1 }
             if first + 1 < end { arrivals[end] = NSRange(location: first, length: end - first) }
         }
         for first in 0..<(nodes.count - 1) {
@@ -136,7 +137,7 @@ public final class GICompactCurvePlanner: NSObject {
                 abs(nodes[runEnd].x - waiting.x) < 0.001 { runEnd += 1 }
             var last = first + 1
             while last + 1 <= runEnd && abs(nodes[last + 1].x - waiting.x) < 0.001 &&
-                nodes[last + 1].layer.y - nodes[first].layer.y <= ceil(width) { last += 1 }
+                nodes[last + 1].layer.y - nodes[first].layer.y <= GICompactCurve.minimumBendRows(forWidth: width) { last += 1 }
             if let arrival = arrivals[runEnd], arrival.location < last {
                 // Competing bends share a short waiting track proportionally.
                 let otherWidth = abs(nodes[runEnd].x - waiting.x)
@@ -246,7 +247,7 @@ public final class GICompactCurvePlanner: NSObject {
         for record in records {
             let curve = record.curve
             let width = abs(curve.end.x - curve.start.x)
-            guard width > 1, curve.end.y - curve.start.y + 0.001 >= width,
+            guard width > 1, curve.end.y - curve.start.y + 0.001 >= GICompactCurve.optimalBendHeight(forWidth: width),
                   abs(curve.firstControl.x - curve.start.x) < 0.001,
                   abs(curve.secondControl.x - curve.end.x) < 0.001 else { continue }
             let direction: CGFloat = curve.end.x > curve.start.x ? 1 : -1
@@ -304,7 +305,7 @@ public final class GICompactCurvePlanner: NSObject {
                 for record in group {
                     let path = nodes(for: record.line)
                     alignmentConstraints.append((path[record.span.location].layer, path[NSMaxRange(record.span)].layer,
-                                                 ceil(direction * record.curve.end.x - firstLane)))
+                                                 GICompactCurve.minimumBendRows(forWidth: direction * record.curve.end.x - firstLane)))
                 }
                 let anchors = group.flatMap { record -> [GINode] in
                     let path = nodes(for: record.line)
