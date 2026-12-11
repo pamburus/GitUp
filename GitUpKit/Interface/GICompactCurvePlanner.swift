@@ -67,9 +67,14 @@ public final class GICompactCurvePlanner: NSObject {
         if let aligned = alignedCurves[key], aligned.matchesLayout { return aligned.curve }
         let start = point(firstNode)
         let end = point(lastNode)
+        // A connector at an interior commit on a straight branch should meet it
+        // diagonally. Tips and joins between bends can meet vertically. The
+        // current classifier approximates this from drawing-line ownership:
+        // dummy routing points and the endpoints recorded in classify are vertical;
+        // other real commits initially get a diagonal tangent at this end.
         var entryDiagonal = !firstNode.isDummy && !endpoints.contains(ObjectIdentifier(firstNode))
         var exitDiagonal = !lastNode.isDummy && !endpoints.contains(ObjectIdentifier(lastNode))
-        // Keep a one-sided connection on its vertical track when there is
+        // Additional implemented exception: keep a one-sided connection on its vertical track when there is
         // enough bend room, including extra blank rows shared with wider bends.
         // A diagonal tangent here would also select an unnecessary middle lane.
         // Opposite-side fans retain their diagonal departures and arrivals.

@@ -31,6 +31,16 @@ public final class GICompactCurve: NSObject {
                   verticalHandleFraction: Self.defaultVerticalHandleFraction)
     }
 
+    /// Construct one cubic in the rectangle between its local routing points.
+    /// For a mixed bend, measure the handle fraction of the rectangle's height
+    /// from the vertical endpoint toward the diagonal endpoint. Both control
+    /// points coincide there, on the vertical endpoint's column. The diagonal
+    /// handle spans the full width and the remaining height of the rectangle.
+    /// For example, from (0, 0) diagonally to (8, 4) vertically, both controls
+    /// are (8, 2) with the default fraction. Mirroring the bend mirrors the handles.
+    ///
+    /// With two vertical tangents each handle stays on its own column. With two
+    /// diagonal tangents the common control point lies on the endpoint chord.
     public init(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool, verticalHandleFraction: CGFloat) {
         precondition(verticalHandleFraction > 0 && verticalHandleFraction < 1)
         self.start = start
@@ -68,6 +78,9 @@ public final class GICompactCurve: NSObject {
         super.init()
     }
 
+    /// For a mixed bend with enough room, width W gives a local height of W/2.
+    /// The default handle fraction then puts the common target W/4 vertically
+    /// from the diagonal endpoint. These factors apply to different dimensions.
     /// Extra room belongs to vertical waits, not to longer diagonal handles.
     /// Each local bend uses the configured height/width ratio; its vertical handle uses
     /// the configured height fraction. Clearance sampling and drawing consume the same pieces.
