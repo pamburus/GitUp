@@ -181,12 +181,14 @@ public final class GICompactLayout: NSObject {
             let lane = CGFloat(selected.doubleValue)
             mutation.place(line: line, column: lane)
             positioned.insert(line)
+            let occupiedRows = reservations.rows(for: lane)
+            let reserveRange = !line.isBranchMainLine || anchor != nil
+            if reserveRange { occupiedRows.add(in: range) }
             for node in path {
                 mutation.place(node: node, column: lane)
-                reservations.reserve(lane: lane, row: node.layer.index)
-            }
-            if !line.isBranchMainLine || anchor != nil {
-                reservations.extendExistingLane(lane, range: range)
+                let row = Int(node.layer.index)
+                // Spin-offs can own endpoint nodes outside their reserved corridor.
+                if !reserveRange || !NSLocationInRange(row, range) { occupiedRows.add(row) }
             }
             if classification.projectedLabelPadding {
                 reservations.reserve(lane: lane - 1, row: tip.layer.index)
