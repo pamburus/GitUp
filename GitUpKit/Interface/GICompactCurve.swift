@@ -11,8 +11,20 @@ public final class GICompactCurve: NSObject {
     /// An empty array denotes a single cubic, preserving the basic geometry API.
     public let segments: [GICompactCurve]
 
-    /// Fraction of local bend height used by a vertical control handle.
+    /// Fraction of local bend height locating the vertical target.
     public static let defaultVerticalHandleFraction: CGFloat = 0.5
+    /// Both handles reach their common target in mixed bends.
+    public static let commonTargetHandleScale: CGFloat = 1.0
+    /// Preferred local bend height per horizontal cell.
+    public static let optimalBendHeightRatio: CGFloat = 0.5
+
+    public static func optimalBendHeight(forWidth width: CGFloat) -> CGFloat {
+        abs(width) * optimalBendHeightRatio
+    }
+
+    public static func minimumBendRows(forWidth width: CGFloat) -> CGFloat {
+        ceil(optimalBendHeight(forWidth: width) - 0.001)
+    }
 
     public convenience init(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool) {
         self.init(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal,
@@ -32,13 +44,17 @@ public final class GICompactCurve: NSObject {
             firstControl = entryVertical
             secondControl = exitVertical
         } else {
-            // A mixed bend shares the vertical handle's tip. Angled handle
-            // direction AND length follow from that point after layout.
+            // Resolve a common target on the vertical side, then place each
+            // control tip at that target.
             let shared = !entryDiagonal ? entryVertical : (!exitDiagonal ? exitVertical :
                 CGPoint(x: start.x + (end.x - start.x) * verticalHandleFraction,
                         y: start.y + handle))
-            firstControl = shared
-            secondControl = shared
+            firstControl = CGPoint(
+                x: start.x + (shared.x - start.x) * Self.commonTargetHandleScale,
+                y: start.y + (shared.y - start.y) * Self.commonTargetHandleScale)
+            secondControl = CGPoint(
+                x: end.x + (shared.x - end.x) * Self.commonTargetHandleScale,
+                y: end.y + (shared.y - end.y) * Self.commonTargetHandleScale)
         }
         super.init()
     }
@@ -53,7 +69,7 @@ public final class GICompactCurve: NSObject {
     }
 
     /// Extra room belongs to vertical waits, not to longer diagonal handles.
-    /// Each local bend keeps a 1:1 width/height; its vertical handle uses
+    /// Each local bend uses the configured height/width ratio; its vertical handle uses
     /// the configured height fraction. Clearance sampling and drawing consume the same pieces.
     public static func route(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool) -> GICompactCurve {
         route(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal,
@@ -63,17 +79,18 @@ public final class GICompactCurve: NSObject {
     public static func route(start: CGPoint, end: CGPoint, entryDiagonal: Bool, exitDiagonal: Bool, verticalHandleFraction: CGFloat) -> GICompactCurve {
         let width = abs(end.x - start.x)
         let height = end.y - start.y
-        guard width > 0.001, height - width > 0.001 else {
+        let bendHeight = optimalBendHeight(forWidth: width)
+        guard width > 0.001, height - bendHeight > 0.001 else {
             return GICompactCurve(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal, verticalHandleFraction: verticalHandleFraction)
         }
         if !entryDiagonal {
-            let corner = CGPoint(x: start.x, y: end.y - width)
+            let corner = CGPoint(x: start.x, y: end.y - bendHeight)
             return GICompactCurve(
                 first: GICompactCurve(start: start, end: corner, entryDiagonal: false, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction),
                 last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: exitDiagonal, verticalHandleFraction: verticalHandleFraction))
         }
         if !exitDiagonal {
-            let corner = CGPoint(x: end.x, y: start.y + width)
+            let corner = CGPoint(x: end.x, y: start.y + bendHeight)
             return GICompactCurve(
                 first: GICompactCurve(start: start, end: corner, entryDiagonal: entryDiagonal, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction),
                 last: GICompactCurve(start: corner, end: end, entryDiagonal: false, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction))
@@ -81,8 +98,8 @@ public final class GICompactCurve: NSObject {
         // Keep diagonal tangents at both real dots by using two local bends
         // and placing the spare vertical room on the intermediate lane.
         let middleX = (start.x + end.x) / 2
-        let departure = CGPoint(x: middleX, y: start.y + width / 2)
-        let arrival = CGPoint(x: middleX, y: end.y - width / 2)
+        let departure = CGPoint(x: middleX, y: start.y + bendHeight / 2)
+        let arrival = CGPoint(x: middleX, y: end.y - bendHeight / 2)
         return GICompactCurve(
             first: GICompactCurve(start: start, end: departure, entryDiagonal: true, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction),
             between: [GICompactCurve(start: departure, end: arrival, entryDiagonal: false, exitDiagonal: false, verticalHandleFraction: verticalHandleFraction)],
@@ -98,16 +115,16 @@ public final class GICompactCurve: NSObject {
         var upper = CGFloat.infinity
         for route in routes {
             let width = direction * (route.end.x - route.start.x)
-            guard width > 0.001, route.end.y - route.start.y + 0.001 >= width,
+            guard width > 0.001, route.end.y - route.start.y + 0.001 >= optimalBendHeight(forWidth: width),
                   abs(route.firstControl.x - route.start.x) < 0.001,
                   abs(route.secondControl.x - route.end.x) < 0.001 else { return routes }
-            lower = max(lower, route.start.y + direction * route.end.x)
-            upper = min(upper, route.end.y + direction * route.start.x)
+            lower = max(lower, route.start.y + optimalBendHeightRatio * direction * route.end.x)
+            upper = min(upper, route.end.y + optimalBendHeightRatio * direction * route.start.x)
         }
         guard upper >= lower else { return routes }
         return routes.map { route in
-            let bendStart = CGPoint(x: route.start.x, y: max(route.start.y, upper - direction * route.end.x))
-            let bendEnd = CGPoint(x: route.end.x, y: min(route.end.y, upper - direction * route.start.x))
+            let bendStart = CGPoint(x: route.start.x, y: max(route.start.y, upper - optimalBendHeightRatio * direction * route.end.x))
+            let bendEnd = CGPoint(x: route.end.x, y: min(route.end.y, upper - optimalBendHeightRatio * direction * route.start.x))
             var pieces: [GICompactCurve] = []
             if bendStart.y - route.start.y > 0 {
                 pieces.append(GICompactCurve(start: route.start, end: bendStart, entryDiagonal: false, exitDiagonal: false))
@@ -131,7 +148,8 @@ public final class GICompactCurve: NSObject {
         if row >= end.y { return end.x }
         var lower: CGFloat = 0
         var upper: CGFloat = 1
-        for _ in 0..<18 {
+        // Closely converging shortened handles need subpixel ordering precision.
+        for _ in 0..<24 {
             let t = (lower + upper) / 2
             let u = 1 - t
             let y = u*u*u*start.y + 3*u*u*t*firstControl.y +

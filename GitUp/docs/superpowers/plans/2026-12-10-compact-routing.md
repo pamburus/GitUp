@@ -226,3 +226,42 @@ New user report: in `stable-crossing-repro`, connections to `8d01ba74851b3824877
 - [x] Run all **266** tests; Application builds/runs; no warnings in touched Swift/test files; `git diff --check` passes. Independent read-only review found no remaining Important/Critical issue.
 
 Final geometry export: `/tmp/gitup-layout-reproduction/crossing-alignment-curves.json`; local comparison script `check-aligned-crossings.py`; after image `crossing-bend-alignment-after.png`. Preserve all scratch repositories/windows. Remaining proper intersections and broader routing optimization remain on Batch 3; adaptive staleness and algorithm optimization are still deferred.
+
+
+### 2026-12-10 — Half-height bend preview (uncommitted)
+
+The neighboring-bend alignment was committed as `e610eac`. The user requested a denser preview: optimal local bend height should be half its horizontal width. Vertical handles must remain half the actual local height, so at the preferred ratio their length is one quarter of the horizontal width. Shared control tips and fixed vertical tangent types are preserved.
+
+- [x] Centralize the preferred height/width ratio at `GICompactCurve.optimalBendHeightRatio = 0.5`. Apply it to final local curves, coordinated bend corridors, row padding, local relaxation, waiting-span borrowing, and one-sided tangent classification.
+- [x] Keep the vertical handle formula based on actual local height times the configurable handle fraction (default 0.5). Add mirrored assertions for half-height bends and quarter-width vertical handles across all tangent combinations.
+- [x] Preserve lane-noise tolerance when coalescing waits: negligible horizontal jitter must not count as a reversal. Round row requirements with the existing geometry tolerance. Update geometry and pixel expectations for the new spacing; retain scratch-only/pure tests.
+- [x] Inspect all five preserved scratch graphs in the running app. Heights before → after: stable-minimal 115 → 54; stable-routing-mess 290 → 130; stable-crossing-repro 287 → 146; stable-wide-fan 57 → 42; stable-projections 79 → 79. Widths remain unchanged. Captured minimal and crossing views retain smooth local bends; remaining intersections are still a routing concern.
+- [x] Measure Downloads/hl: 0e106bc9 is at (19,4), 7dc6196e at (17,5), versus the prior (19,8)/(17,10). Their separation changes from two columns/two rows to two columns/one row (30 points). No retained test accesses this real repository.
+- [x] Run all 268 GraphLayoutTests and build/run Application; check touched-file compiler diagnostics. Preserve all scratch repositories/windows and leave the preview uncommitted.
+
+Images: `/tmp/gitup-layout-reproduction/stable-minimal-half-height.png` and `stable-crossing-repro-half-height.png`. An earlier allocator-only experiment did not reduce the measured example heights; its production diff was archived outside the workspace as `interval-spacing-experiment.patch` and is not part of this preview. Adaptive staleness and algorithm optimization remain deferred until routing/layout correctness is settled.
+
+
+### 2026-12-10 — Shorten angled handles (uncommitted preview)
+
+The user requested half the angled control-handle length. This supersedes coincident control tips: preserve each angled ray toward the vertical handle tip, but place the angled control point halfway along that ray. Vertical handle length remains half the actual local bend height. `GICompactCurve.diagonalHandleScale = 0.5` applies consistently to angled ends, including compound local bends; drawing and clearance still share the geometry.
+
+- [x] Update mirrored pure tests for both mixed tangent orientations, multiple vertical fractions and shallow/tall bends; preserve vertical handles, direction, local waiting joins and nested lane order. Update independent renderer pixel expectations and both-angled handle expectations.
+- [x] Verify failures before implementation, then all 268 tests pass after implementation. Closely converging curves exposed 18-step inversion noise near a common endpoint; independent 60-step sampling confirmed positive separation. Raise shared curve inversion to 24 steps rather than accepting a false crossing.
+- [x] Build and launch Application with the shortened handles for visual review; check touched-file diagnostics and whitespace. Leave all preview changes uncommitted and preserve scratch repositories.
+
+For a preferred bend two columns wide and one row high, the vertical handle is 0.5 cells and the angled handle is sqrt(17)/4 ≈ 1.031 cells (half its previous length).
+
+
+### 2026-12-10 — Both handles approach a common target (uncommitted)
+
+The user replaced the angled-only length experiments with a common-target rule. For mixed vertical/angled bends, locate the target halfway along the vertical side of the final local bend, then put each control tip halfway from its own endpoint to that target. The rays meet at the target; the control tips do not coincide. The vertical handle now measures one quarter of actual local bend height (one eighth of width at the preferred half-height spacing). Both-vertical bends retain their separate vertical controls; both-angled bends retain their common segment target with both handles scaled halfway. The superseded 3/4 angled-only preview is not retained.
+
+- [x] Centralize the common-target handle scale at 0.5; preserve configurable target-height fraction, final local bend endpoints, waits and tangent types.
+- [x] Update mirrored pure tests for both orientations and multiple target fractions, compound propagation, nested order, vertical lengths, and independent rendering expectations. Observe failures before the geometry change, then pass all 268 tests.
+- [x] Check touched Swift/test diagnostics (no warnings), build Application and launch the new preview. Preserve scratch repositories and leave changes uncommitted.
+
+
+### 2026-12-10 — Restore full common-target handles (uncommitted)
+
+The user rejected the shortened preview. Restore both handles to full distance toward the common target (`commonTargetHandleScale = 1.0`), so mixed bends have coincident control tips again. The target remains halfway along the vertical side; the vertical handle is half the actual local bend height. Keep preferred half-height bend spacing. Update geometry and rendering expectations: all 268 tests pass, touched-file diagnostics contain no warnings, Application builds and launches. This supersedes both shortened-handle experiments; changes remain uncommitted.

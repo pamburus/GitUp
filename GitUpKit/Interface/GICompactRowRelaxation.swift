@@ -33,7 +33,7 @@ public final class GICompactRowRelaxation: NSObject {
             let firstKey = NSNumber(value: first.autoIncrementID)
             let sourceRow = rows[sourceKey]?.intValue ?? 0
             let firstRow = rows[firstKey]?.intValue ?? 0
-            let required = ceil(abs(firstNode.x - source.x))
+            let required = GICompactCurve.minimumBendRows(forWidth: firstNode.x - source.x)
             var shift = Int(required) - (firstRow - sourceRow)
             if shift <= 0 { continue }
             // Every parent outside the movable sequence bounds the delay.
@@ -71,7 +71,7 @@ enum GICompactBendSpacing {
             for value in planner.spans(for: line) {
                 let span = value.rangeValue
                 let first = nodes[span.location], last = nodes[NSMaxRange(span)]
-                let width = ceil(abs(last.x - first.x))
+                let width = GICompactCurve.minimumBendRows(forWidth: last.x - first.x)
                 if last.layer.y - first.layer.y + 0.001 < width {
                     constraints[Int(last.layer.index), default: []].append((Int(first.layer.index), width))
                 }

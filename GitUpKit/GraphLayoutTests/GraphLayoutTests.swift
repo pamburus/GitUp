@@ -6,8 +6,8 @@ import GitUpKit
 @MainActor
 @Suite("Compact graph layout", .serialized)
 struct GraphLayoutTests {
-    @Test("Mixed tangents share the vertical handle tip", arguments: [-1.0, 1.0], [0.25, 0.5, 0.75])
-    func mixedTangentsShareControlPoint(direction: Double, fraction: Double) {
+    @Test("Mixed handles reach their common vertical target", arguments: [-1.0, 1.0], [0.25, 0.5, 0.75])
+    func mixedHandlesApproachCommonTarget(direction: Double, fraction: Double) {
         for height in [2.0, 8.0] {
             let start = CGPoint(x: 10, y: 3)
             let end = CGPoint(x: 10 + direction * 4, y: 3 + height)
@@ -21,8 +21,8 @@ struct GraphLayoutTests {
         }
     }
 
-    @Test("Nested shared-point bends retain lane order", arguments: [-1.0, 1.0], [0.25, 0.5, 0.75])
-    func nestedSharedPointBendsRetainOrder(direction: Double, fraction: Double) {
+    @Test("Nested shortened-handle bends retain lane order", arguments: [-1.0, 1.0], [0.25, 0.5, 0.75])
+    func nestedShortenedHandleBendsRetainOrder(direction: Double, fraction: Double) {
         let inner = GICompactCurve(start: CGPoint(x: direction * 4, y: 12), end: CGPoint(x: 0, y: 16),
                                    entryDiagonal: false, exitDiagonal: true, verticalHandleFraction: fraction)
         let outer = GICompactCurve(start: CGPoint(x: direction * 8, y: 8), end: CGPoint(x: 0, y: 16),
@@ -34,8 +34,8 @@ struct GraphLayoutTests {
         let compound = GICompactCurve.route(start: CGPoint(x: direction * 4, y: 0), end: CGPoint(x: 0, y: 16),
                                             entryDiagonal: false, exitDiagonal: true, verticalHandleFraction: fraction)
         let bend = compound.segments.last
-        #expect(bend?.firstControl == bend?.secondControl)
-        #expect(abs((bend?.firstControl.y ?? 0) - (12 + 4 * fraction)) < 0.000001)
+        #expect(abs((bend?.secondControl.x ?? 0) - direction * 4) < 0.000001)
+        #expect(abs((bend?.firstControl.y ?? 0) - (16 - 4 * GICompactCurve.optimalBendHeightRatio * (1 - fraction))) < 0.000001)
     }
 
     @Test("Neighboring bends align both endpoints inside spare waits", arguments: [-1.0, 1.0])
@@ -49,13 +49,33 @@ struct GraphLayoutTests {
             let bends = route.segments.filter { abs($0.end.x - $0.start.x) > 0.001 }
             #expect(bends.count == 1)
             guard let bend = bends.first else { continue }
-            #expect(abs(bend.start.y - (184 - direction * bend.end.x)) < 0.001)
-            #expect(abs(bend.end.y - (184 - direction * bend.start.x)) < 0.001)
-            #expect(abs(bend.end.y - bend.start.y - abs(bend.end.x - bend.start.x)) < 0.001)
+            #expect(abs(bend.start.y - (157.5 - GICompactCurve.optimalBendHeightRatio * direction * bend.end.x)) < 0.001)
+            #expect(abs(bend.end.y - (157.5 - GICompactCurve.optimalBendHeightRatio * direction * bend.start.x)) < 0.001)
+            #expect(abs(bend.end.y - bend.start.y - abs(bend.end.x - bend.start.x) * GICompactCurve.optimalBendHeightRatio) < 0.001)
         }
         for row in 109..<131 {
             #expect(direction * (aligned[1].x(atRow: Double(row)) - aligned[0].x(atRow: Double(row))) > 0)
             #expect(direction * (aligned[2].x(atRow: Double(row)) - aligned[1].x(atRow: Double(row))) > 0)
+        }
+    }
+
+    @Test("Optimal local bends use half their horizontal width", arguments: [-1.0, 1.0])
+    func optimalBendsUseHalfWidth(direction: Double) {
+        for tangents in 0..<4 {
+            let route = GICompactCurve.route(start: .zero, end: CGPoint(x: direction * 8, y: 20),
+                                             entryDiagonal: tangents & 1 != 0, exitDiagonal: tangents & 2 != 0)
+            let bends = route.segments.filter { abs($0.end.x - $0.start.x) > 0.001 }
+            #expect(!bends.isEmpty)
+            for bend in bends {
+                #expect(abs(bend.end.y - bend.start.y - abs(bend.end.x - bend.start.x) * 0.5) < 0.000001)
+                let quarterWidth = abs(bend.end.x - bend.start.x) * 0.25
+                if abs(bend.firstControl.x - bend.start.x) < 0.000001 {
+                    #expect(abs(bend.firstControl.y - bend.start.y - quarterWidth) < 0.000001)
+                }
+                if abs(bend.secondControl.x - bend.end.x) < 0.000001 {
+                    #expect(abs(bend.end.y - bend.secondControl.y - quarterWidth) < 0.000001)
+                }
+            }
         }
     }
 
@@ -66,7 +86,7 @@ struct GraphLayoutTests {
         #expect(endpoint.secondControl == CGPoint(x: direction * 2, y: 1))
         let fan = GICompactCurve(start: .zero, end: CGPoint(x: direction * 2, y: 2), entryDiagonal: true, exitDiagonal: true)
         #expect(fan.firstControl == CGPoint(x: direction, y: 1))
-        #expect(fan.secondControl == fan.firstControl)
+        #expect(fan.secondControl == CGPoint(x: direction, y: 1))
         #expect(abs(fan.x(atRow: 1) - direction) < 0.00001)
         #expect(abs(fan.x(atRow: -1)) < 0.000001)
         #expect(abs(fan.x(atRow: 3) - direction * 2) < 0.000001)
@@ -111,8 +131,8 @@ struct GraphLayoutTests {
             let expected = [
                 "0:1,1:1",
                 "0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1|0:7,7:1",
-                "0:11,11:2|0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1|0:1,1:1,2:1,3:1,4:1,5:7,12:1|0:1,1:1|0:1",
-                "0:1,1:1,2:1,3:1,4:1,5:1|0:1,1:1,2:2|0:1,1:3,4:1"
+                "0:12,12:1|0:1,1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1|0:1,1:1,2:1,3:1,4:1,5:7,12:1|0:1,1:1|0:1",
+                "0:1,1:1,2:1,3:1,4:1,5:1|0:1,1:2,3:1|0:1,1:3,4:1"
             ]
             #expect(signature == expected[fixture])
         }
@@ -374,15 +394,15 @@ struct GraphLayoutTests {
             let originalNodes = nodes.map { $0.x }
             let originalLines = lines.map { $0.x }
             let originalSize = graph.size
-            // Column baselines from the original coordinator; the crowded
-            // fixture now reserves one additional row for its local bend.
+            // Column baselines from the original coordinator, with half-height
+            // bend spacing reflected in the crowded fixture’s height.
             let expectedNodes: [CGFloat]
             let expectedLines: [CGFloat]
             let expectedSize: CGSize
             if notation.hasPrefix("r0") {
                 expectedNodes = [4, 2, 1, 4, 2, 1, 3, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 2]
                 expectedLines = [4, 2, 1, 1, 3, 0]
-                expectedSize = CGSize(width: 4, height: 12)
+                expectedSize = CGSize(width: 4, height: 11)
             } else if notation.contains("origin/topic") {
                 expectedNodes = [2, 1, 3, 2, 1, 3, 2, 1, 3, 2, 1, 3, 3, 1, 3, 3]
                 expectedLines = [2, 1, 3]
@@ -614,13 +634,14 @@ struct GraphLayoutTests {
             let rootCommit = try #require(root.commit)
             source.setValue(width * direction, forKey: "x")
             #expect(abs(source.x - width * direction) < 0.000001)
-            let originalRow = first.layer.index
+            let originalRow = Int(first.layer.index)
             let plan = GICompactRowRelaxation(nodes: nodes, lines: [line])
             let sourceRow = try #require(plan.minimumRows[NSNumber(value: sourceCommit.autoIncrementID)]).intValue
             let movedRow = try #require(plan.minimumRows[NSNumber(value: firstCommit.autoIncrementID)]).intValue
-            #expect(plan.changed)
-            #expect(movedRow > originalRow)
-            if width < 100 { #expect(movedRow - sourceRow == 2) }
+            let required = Int(GICompactCurve.minimumBendRows(forWidth: width))
+            #expect(plan.changed == (required > originalRow - sourceRow))
+            #expect(movedRow >= originalRow)
+            if width < 100 { #expect(movedRow - sourceRow == required) }
             #expect(plan.minimumRows[NSNumber(value: rootCommit.autoIncrementID)] == NSNumber(value: root.layer.index))
             #expect(first.layer.index == originalRow)
             for node in nodes where !node.isDummy {
@@ -1761,7 +1782,6 @@ struct GraphLayoutTests {
     func crossingTrunksHaveBendRoom() throws {
         try withGraph(crossingTrunksNotation, virtual: true) { graph, history in
             let root = try #require(graph.node(for: history.mockCommit(withName: "r0")))
-            let child = try #require(graph.node(for: history.mockCommit(withName: "pc0")))
             let lines = try #require(graph.lines as? [GILine])
             let planner = GICompactCurvePlanner(graph: graph)
             var maximumWidth: CGFloat = 1
@@ -1771,13 +1791,12 @@ struct GraphLayoutTests {
                     let span = value.rangeValue
                     let a = nodes[span.location], b = nodes[NSMaxRange(span)]
                     let width = abs(b.x - a.x)
-                    #expect(b.layer.y - a.layer.y + 0.001 >= width,
+                    #expect(b.layer.y - a.layer.y + 0.001 >= width * GICompactCurve.optimalBendHeightRatio,
                             "Insufficient room between adjacent route points: \(width) columns")
                     if b === root { maximumWidth = max(maximumWidth, width) }
                 }
             }
             #expect(maximumWidth > 2)
-            #expect(root.layer.y - child.layer.y + 0.001 >= maximumWidth)
             #expect(abs(graph.size.height - root.layer.y) < 0.001)
             for node in graph.nodes as? [GINode] ?? [] {
                 for index in 0..<node.parentCount {
@@ -1806,7 +1825,7 @@ struct GraphLayoutTests {
             let bend = try #require(bends.first)
             #expect(abs(bend.start.x - source.x) < 0.001)
             #expect(abs(bend.end.x - parent.x) < 0.001)
-            #expect(abs((bend.end.y - bend.start.y) - 2) < 0.001)
+            #expect(abs((bend.end.y - bend.start.y) - 2 * GICompactCurve.optimalBendHeightRatio) < 0.001)
             if height > 2 {
                 #expect(abs(route.x(atRow: source.layer.y + (height - 2) / 2) - source.x) < 0.001)
             }
@@ -1855,16 +1874,17 @@ struct GraphLayoutTests {
             let span = try #require(planner.spans(for: child.primaryLine).last?.rangeValue)
             #expect(nodes[span.location].isDummy)
             let route = planner.curve(nodes: nodes, span: span)
-            #expect(abs(route.start.y - 1) < 0.000001)
-            // The bend is 31 wide and 25 high. The commit-to-commit height is 26.
-            #expect(abs((parent.x - route.secondControl.x) / (parent.layer.y - route.secondControl.y) - direction * 31 / (25 * (1 - GICompactCurve.defaultVerticalHandleFraction))) < 0.000001)
+            let local = try #require(route.segments.last)
+            #expect(local.start.y > child.layer.y)
+            #expect(abs(local.secondControl.x - local.start.x) < 0.000001)
+            #expect(abs(local.end.y - local.start.y - 31 * GICompactCurve.optimalBendHeightRatio) < 0.000001)
             // After extra spacing, inspect the final local bend, excluding its
             // resolved vertical wait. No tangent angle is cached by the planner.
             parent.layer.setValue(40.0, forKey: "y")
             let spaced = planner.curve(nodes: nodes, span: span)
             let bend = try #require(spaced.segments.last)
-            #expect(abs(bend.end.y - bend.start.y - 31) < 0.000001)
-            #expect(abs((bend.end.x - bend.secondControl.x) / (bend.end.y - bend.secondControl.y) - direction / (1 - GICompactCurve.defaultVerticalHandleFraction)) < 0.000001)
+            #expect(abs(bend.end.y - bend.start.y - 31 * GICompactCurve.optimalBendHeightRatio) < 0.000001)
+            #expect(abs((bend.end.x - bend.secondControl.x) / (bend.end.y - bend.secondControl.y) - direction / (GICompactCurve.optimalBendHeightRatio * (1 - GICompactCurve.defaultVerticalHandleFraction))) < 0.000001)
         }
     }
 
@@ -1892,18 +1912,15 @@ struct GraphLayoutTests {
         for segment in route.segments {
             let height = segment.end.y - segment.start.y
             let width = abs(segment.end.x - segment.start.x)
-            if width > 0.001 { #expect(abs(height - width) < 0.001) }
-            if width > 0.001 && tangents != 0 {
-                #expect(segment.firstControl == segment.secondControl)
-            }
-            // Each piece has at least one vertical handle, whose length is the
-            // configured fraction; the angled handle reaches the same tip.
+            if width > 0.001 { #expect(abs(height - width * GICompactCurve.optimalBendHeightRatio) < 0.001) }
+            // Each piece has at least one vertical handle, whose length remains
+            // the configured fraction of its actual height.
             let firstVertical = abs(segment.firstControl.x - segment.start.x) < 0.001
             let verticalLength = firstVertical ? segment.firstControl.y - segment.start.y : segment.end.y - segment.secondControl.y
             #expect(abs(verticalLength - height * GICompactCurve.defaultVerticalHandleFraction) < 0.001)
         }
-        #expect(abs((route.firstControl.x - start.x) / (route.firstControl.y - start.y) - (entry ? direction / (1 - GICompactCurve.defaultVerticalHandleFraction) : 0)) < 0.001)
-        #expect(abs((end.x - route.secondControl.x) / (end.y - route.secondControl.y) - (exit ? direction / (1 - GICompactCurve.defaultVerticalHandleFraction) : 0)) < 0.001)
+        #expect(abs((route.firstControl.x - start.x) / (route.firstControl.y - start.y) - (entry ? direction / (GICompactCurve.optimalBendHeightRatio * (1 - GICompactCurve.defaultVerticalHandleFraction)) : 0)) < 0.001)
+        #expect(abs((end.x - route.secondControl.x) / (end.y - route.secondControl.y) - (exit ? direction / (GICompactCurve.optimalBendHeightRatio * (1 - GICompactCurve.defaultVerticalHandleFraction)) : 0)) < 0.001)
         for (a, b) in zip(route.segments, route.segments.dropFirst()) {
             #expect(a.end == b.start)
             #expect(abs(a.end.x - a.secondControl.x) < 0.001)
@@ -2030,7 +2047,7 @@ struct GraphLayoutTests {
             let moved = try #require(graph.node(for: history.mockCommit(withName: "f3")))
             let fixedMerge = try #require(graph.node(for: history.mockCommit(withName: "m1")))
             let fixedRoot = try #require(graph.node(for: history.mockCommit(withName: "r0")))
-            #expect(moved.layer.index >= fixedMerge.layer.index + 2)
+            #expect(moved.layer.index >= fixedMerge.layer.index + UInt(GICompactCurve.minimumBendRows(forWidth: 2)))
             #expect(fixedMerge.layer.index == mergeRow)
             #expect(fixedRoot.layer.index == rootRow)
             #expect(graph.size.height == height)
@@ -2045,7 +2062,7 @@ struct GraphLayoutTests {
             let spans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
             let bend = try #require(spans[NSValue(nonretainedObject: route)]?.first?.rangeValue)
             let routeNodes = try #require(route.nodes as? [GINode])
-            #expect(routeNodes[NSMaxRange(bend)].layer.index >= fixedMerge.layer.index + 2)
+            #expect(routeNodes[NSMaxRange(bend)].layer.index >= fixedMerge.layer.index + UInt(GICompactCurve.minimumBendRows(forWidth: 2)))
 
             for case let route as GILine in graph.lines {
                 let nodes = try #require(route.nodes as? [GINode])
@@ -2169,8 +2186,8 @@ struct GraphLayoutTests {
             let connectorNodes = try #require(connector.nodes as? [GINode])
             let parentIndex = try #require(connectorNodes.firstIndex { $0 === parent })
             let arrival = try #require(spans.first { NSMaxRange($0.rangeValue) == parentIndex }?.rangeValue)
-            #expect(departure.location == 0 && departure.length == 6)
-            #expect(arrival.length == 4)
+            #expect(departure.location == 0 && departure.length == Int(GICompactCurve.minimumBendRows(forWidth: 6)))
+            #expect(arrival.length == Int(GICompactCurve.minimumBendRows(forWidth: 4)))
         }
     }
 
@@ -2817,13 +2834,29 @@ struct GraphLayoutTests {
     }
 
     private func wideArrivalQuarterPoint(from start: NSPoint, to end: NSPoint, diagonalStart: Bool = false, diagonalEnd: Bool = true) -> NSPoint {
+        var start = start
+        var end = end
+        var diagonalEnd = diagonalEnd
+        let height = start.y - end.y
+        let width = abs(end.x - start.x)
+        let bendHeight = width * GICompactCurve.optimalBendHeightRatio
+        if width > 0.001 && height - bendHeight > 0.001 {
+            if !diagonalStart {
+                start.y = end.y + bendHeight
+            } else if !diagonalEnd {
+                end.y = start.y - bendHeight
+            } else {
+                end = CGPoint(x: (start.x + end.x) / 2, y: start.y - bendHeight / 2)
+                diagonalEnd = false
+            }
+        }
         let fraction = GICompactCurve.defaultVerticalHandleFraction
         let firstVertical = NSPoint(x: start.x, y: start.y + (end.y - start.y) * fraction)
         let secondVertical = NSPoint(x: end.x, y: end.y + (start.y - end.y) * fraction)
         let shared = !diagonalStart ? firstVertical : (!diagonalEnd ? secondVertical :
             NSPoint(x: start.x + (end.x - start.x) * fraction, y: firstVertical.y))
-        let c1 = diagonalStart || diagonalEnd ? shared : firstVertical
-        let c2 = diagonalStart || diagonalEnd ? shared : secondVertical
+        let c1 = diagonalStart || diagonalEnd ? NSPoint(x: shared.x, y: shared.y) : firstVertical
+        let c2 = diagonalStart || diagonalEnd ? NSPoint(x: shared.x, y: shared.y) : secondVertical
         // Evaluate t=1/4 independently of the drawing code.
         return NSPoint(x: start.x * 0.421875 + c1.x * 0.421875 + c2.x * 0.140625 + end.x * 0.015625,
                        y: start.y * 0.421875 + c1.y * 0.421875 + c2.y * 0.140625 + end.y * 0.015625)
@@ -2932,7 +2965,7 @@ struct GraphLayoutTests {
             let start = view.position(for: child)
             let end = view.position(for: parent)
             // The arrival handle is diagonal and still half the vertical span.
-            let point = wideArrivalQuarterPoint(from: start, to: end, diagonalStart: true)
+            let point = wideArrivalQuarterPoint(from: start, to: end, diagonalStart: abs(start.y - end.y) + 0.001 < abs(end.x - start.x) * GICompactCurve.optimalBendHeightRatio)
             let sx = Double(bitmap.pixelsWide) / view.bounds.width
             let sy = Double(bitmap.pixelsHigh) / view.bounds.height
             let actual = try #require(bitmap.colorAt(x: Int(point.x * sx), y: bitmap.pixelsHigh - 1 - Int(point.y * sy))?.usingColorSpace(.deviceRGB))
@@ -2995,8 +3028,8 @@ struct GraphLayoutTests {
             let spans = try #require(view.value(forKey: "compactSpans") as? [NSValue: [NSValue]])
             let innerSpans = try #require(spans[NSValue(nonretainedObject: connector)])
             let outerSpans = try #require(spans[NSValue(nonretainedObject: outer.primaryLine)])
-            #expect(innerSpans.last?.rangeValue.length == 2)
-            #expect(outerSpans.last?.rangeValue.length == 4)
+            #expect(innerSpans.last?.rangeValue.length == Int(GICompactCurve.minimumBendRows(forWidth: 2)))
+            #expect(outerSpans.last?.rangeValue.length == Int(GICompactCurve.minimumBendRows(forWidth: 4)))
         }
     }
 
