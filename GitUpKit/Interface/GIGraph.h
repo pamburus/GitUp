@@ -25,12 +25,19 @@ typedef NS_OPTIONS(NSUInteger, GIGraphOptions) {
   kGIGraphOption_SkipStandaloneRemoteBranchTips = (1 << 3),
   kGIGraphOption_PreserveUpstreamRemoteBranchTips = (1 << 4),
   kGIGraphOption_CompactLayout = (1 << 5),
-  kGIGraphOption_GroupActiveBranches = (1 << 6)
+  kGIGraphOption_GroupActiveBranches = (1 << 6),
+  kGIGraphOption_LimitTipPromotion = (1 << 7)
 };
 
 #define kGIGraphStaleBranchInterval (60 * 24 * 3600)  // 60 days
 
+FOUNDATION_EXPORT NSString* const GICompactTipLimitKey;
+FOUNDATION_EXPORT const NSInteger GICompactDefaultTipLimit;
+
 @interface GIGraph : NSObject
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit;
+@property(nonatomic, readonly) NSIndexSet* locallyLabeledTips;
+@property(nonatomic, readonly) NSIndexSet* hiddenBranchTips;
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options;  // The history sorting order is irrelevant as the graph is generated starting from the leaves
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options tipCommits:(NSArray<GCHistoryCommit*>*)tipCommits;  // If "tipCommits" is not nil, the graph only contains HEAD and these commits along with their ancestors, and only kGIGraphOption_ShowVirtualTips is taken into account
 @property(nonatomic, readonly) GCHistory* history;

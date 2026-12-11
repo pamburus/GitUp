@@ -77,6 +77,7 @@
   BOOL _hidesRemoteBranchTips;
   BOOL _hidesStaleBranchTips;
   BOOL _updatePending;
+  NSInteger _lastTipLimit;
 }
 
 - (instancetype)initWithRepository:(GCLiveRepository*)repository {
@@ -89,8 +90,28 @@
     _hidesStaleBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowStaleBranchTips] boolValue];
     NSArray* branches = [self.repository userInfoForKey:kPersistentViewStateKey_BranchesOfInterest];
     _branchesOfInterest = [branches isKindOfClass:[NSArray class]] ? [NSSet setWithArray:branches] : nil;
+    _lastTipLimit = [NSUserDefaults.standardUserDefaults integerForKey:GICompactTipLimitKey];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_defaultsChanged:) name:NSUserDefaultsDidChangeNotification object:NSUserDefaults.standardUserDefaults];
   }
   return self;
+}
+
+- (void)_defaultsChanged:(NSNotification*)notification {
+  if (![NSThread isMainThread]) {
+    [self performSelectorOnMainThread:_cmd withObject:notification waitUntilDone:NO];
+    return;
+  }
+  NSInteger limit = [NSUserDefaults.standardUserDefaults integerForKey:GICompactTipLimitKey];
+  if (limit != _lastTipLimit) {
+    _lastTipLimit = limit;
+    if (_compactHistoryLayout) {
+      if (self.viewVisible) {
+        [self _reloadMap:YES];
+      } else {
+        _updatePending = YES;
+      }
+    }
+  }
 }
 
 - (void)_setGraphViewBackgroundColors:(BOOL)previewMode {
@@ -118,7 +139,7 @@
   [super viewWillAppear];
 
   if (_updatePending) {
-    [self _reloadMap:NO];
+    [self _reloadMap:YES];
     _updatePending = NO;
   }
 }
@@ -230,7 +251,7 @@
 
   GIGraphOptions options = kGIGraphOption_PreserveUpstreamRemoteBranchTips;
   if (_compactHistoryLayout) {
-    options |= kGIGraphOption_CompactLayout;
+    options |= kGIGraphOption_CompactLayout | kGIGraphOption_LimitTipPromotion;
     if (_groupActiveBranches) {
       options |= kGIGraphOption_GroupActiveBranches;
     }
