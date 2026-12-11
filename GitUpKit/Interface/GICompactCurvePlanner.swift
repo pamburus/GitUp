@@ -350,20 +350,44 @@ public final class GICompactCurvePlanner: NSObject {
             return
         }
         var rows: [Cell: [Record]] = [:]
+        // A long vertical wait touches the same columns on every row. Index
+        // it once per band and check its exact row extent at query time.
+        let bandHeight = 32
+        var verticalBands: [Cell: [Record]] = [:]
+        func updateIndex(_ record: Record, inserting: Bool) {
+            let curve = record.curve
+            if curve.start.x == curve.end.x {
+                let firstRow = Int(floor(curve.start.y))
+                let endRow = Int(ceil(curve.end.y))
+                guard firstRow < endRow else { return }
+                for band in (firstRow / bandHeight)...((endRow - 1) / bandHeight) {
+                    for column in Int(floor(curve.start.x - 0.1))...Int(floor(curve.start.x + 0.1)) {
+                        let cell = Cell(row: band, column: column)
+                        if inserting { verticalBands[cell, default: []].append(record) }
+                        else { verticalBands[cell]?.removeAll { $0 === record } }
+                    }
+                }
+            } else {
+                visitCells(of: curve) { cell in
+                    if inserting { rows[cell, default: []].append(record) }
+                    else { rows[cell]?.removeAll { $0 === record } }
+                }
+            }
+        }
         var recordsByLine: [ObjectIdentifier: [Record]] = [:]
         // Reindex only changed lines between retries; rebuilding every record
         // for each contracted bend is quadratic on histories with many refs.
         func indexLine(_ line: GILine) {
             let key = ObjectIdentifier(line)
             for record in recordsByLine[key] ?? [] {
-                visitCells(of: record.curve) { cell in rows[cell]?.removeAll { $0 === record } }
+                updateIndex(record, inserting: false)
             }
             let nodes = nodes(for: line)
             let records = spans(nodes: nodes, arrivals: plans[key] ?? [:]).map { span in
                 Record(line: line, span: span, curve: curve(nodes: nodes, span: span))
             }
             for record in records {
-                visitCells(of: record.curve) { cell in rows[cell, default: []].append(record) }
+                updateIndex(record, inserting: true)
             }
             recordsByLine[key] = records
         }
@@ -404,6 +428,12 @@ public final class GICompactCurvePlanner: NSObject {
                             var neighbours: [Record] = []
                             var seen: Set<ObjectIdentifier> = []
                             visitCells(of: curve) { cell in
+                                let band = Cell(row: cell.row / bandHeight, column: cell.column)
+                                for record in verticalBands[band] ?? [] where
+                                    record.curve.start.y < CGFloat(cell.row + 1) && record.curve.end.y > CGFloat(cell.row) &&
+                                    seen.insert(ObjectIdentifier(record)).inserted {
+                                    neighbours.append(record)
+                                }
                                 for record in rows[cell] ?? [] where seen.insert(ObjectIdentifier(record)).inserted {
                                     neighbours.append(record)
                                 }
@@ -464,7 +494,7 @@ public final class GICompactCurvePlanner: NSObject {
             }
         } while changed
         for line in lines {
-            plannedSpans[ObjectIdentifier(line)] = spans(nodes: nodes(for: line), arrivals: plans[ObjectIdentifier(line)] ?? [:])
+            plannedSpans[ObjectIdentifier(line)] = recordsByLine[ObjectIdentifier(line)]?.map(\.span) ?? []
         }
         alignBends(records: lines.flatMap { recordsByLine[ObjectIdentifier($0)] ?? [] }, layers: layers)
     }
