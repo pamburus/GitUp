@@ -37,6 +37,9 @@ struct GraphLayoutBenchmarks {
                 let start = ContinuousClock.now
                 let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: compact ? 33 : 1)))
                 let elapsed = start.duration(to: .now)
+                let view = GIGraphView(frame: .zero)
+                let attachment = ContinuousClock().measure { view.graph = graph }
+                print("view attachment, compact=\(compact), elapsed=\(attachment)")
                 print("compact=\(compact), commits=\(history.allCommits.count), layers=\(graph.layers.count), elapsed=\(elapsed)")
             }
         }

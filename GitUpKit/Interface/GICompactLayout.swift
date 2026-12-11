@@ -248,23 +248,28 @@ public final class GICompactLayout: NSObject {
 
     @objc public static func applyBendSpacing(lines: [GILine], layers: [GILayer],
                                               mutation: any GICompactLayoutMutation) -> CGFloat {
-        guard !layers.isEmpty else { return 0 }
+        _ = finalCurvePlanner(lines: lines, layers: layers, mutation: mutation)
+        return layers.last?.y ?? 0
+    }
+
+    @objc public static func finalCurvePlanner(lines: [GILine], layers: [GILayer],
+                                               mutation: any GICompactLayoutMutation) -> GICompactCurvePlanner {
         // Preserve the selected columns while providing blank rows for bends.
         // Replanning can expose a different adjacent span after room is added.
         // Positions increase monotonically with fixed columns; once every
         // adjacent gap can hold the graph's width, no further room is needed.
         while true {
-            let rows = autoreleasepool {
+            let final: GICompactCurvePlanner? = autoreleasepool {
                 let planner = GICompactCurvePlanner(lines: lines, layers: layers)
-                return GICompactBendSpacing.rows(lines: lines, layers: layers, planner: planner)
+                let rows = GICompactBendSpacing.rows(lines: lines, layers: layers, planner: planner)
+                var changed = false
+                for (layer, row) in zip(layers, rows) where row - layer.y > 0.001 {
+                    mutation.place(layer: layer, row: row)
+                    changed = true
+                }
+                return changed ? nil : planner
             }
-            var changed = false
-            for (layer, row) in zip(layers, rows) where row - layer.y > 0.001 {
-                mutation.place(layer: layer, row: row)
-                changed = true
-            }
-            if !changed { break }
+            if let final { return final }
         }
-        return layers.last?.y ?? 0
     }
 }
