@@ -67,9 +67,8 @@ enum GICompactBendSpacing {
     static func rows(lines: [GILine], layers: [GILayer], planner: GICompactCurvePlanner) -> [CGFloat] {
         var constraints: [Int: [(Int, CGFloat)]] = [:]
         for line in lines {
-            let nodes = line.nodes as? [GINode] ?? []
-            for value in planner.spans(for: line) {
-                let span = value.rangeValue
+            let nodes = planner.nodes(for: line)
+            for span in planner.ranges(for: line) {
                 let first = nodes[span.location], last = nodes[NSMaxRange(span)]
                 let width = GICompactCurve.minimumBendRows(forWidth: last.x - first.x)
                 if last.layer.y - first.layer.y + 0.001 < width {

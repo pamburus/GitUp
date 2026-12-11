@@ -10,7 +10,7 @@ public final class GICompactLineRenderer: NSObject {
         horizontalInset: CGFloat, graphHeight: CGFloat, dirtyRect: CGRect,
         colorForNode: (GINode) -> NSColor
     ) {
-        let nodes = line.nodes as? [GINode] ?? []
+        let nodes = planner.nodes(for: line)
         guard let first = nodes.first, let firstReal = nodes.first(where: { !$0.isDummy }) else { return }
         let incoming = first.primaryLine !== line ? nodes.dropFirst().first(where: { !$0.isDummy }) : nil
         let parents = first.commit?.parents as? [GCCommit] ?? []
@@ -22,8 +22,7 @@ public final class GICompactLineRenderer: NSObject {
         func position(_ point: CGPoint) -> CGPoint {
             CGPoint(x: horizontalInset + point.x * 30, y: 30 + (graphHeight - point.y) * 30)
         }
-        for spanValue in planner.spans(for: line) {
-            let span = spanValue.rangeValue
+        for span in planner.ranges(for: line) {
             let child = nodes[span.location]
             let parent = nodes[NSMaxRange(span)]
             if !child.isDummy { firstParentColor = colorForNode(child) }

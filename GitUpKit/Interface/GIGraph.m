@@ -57,7 +57,11 @@
 #endif
 
     [self _computeNodePositions];
-    if (_options & kGIGraphOption_CompactLayout) [self _relaxCompactCommitRows];
+    if (_options & kGIGraphOption_CompactLayout) {
+      [self _relaxCompactCommitRows];
+      // Relaxation can replace every layer. Plan bends only on the final topology.
+      _size.height = [GICompactLayout applyBendSpacingWithLines:_lines layers:_layers mutation:self];
+    }
 #if __GI_HAS_APPKIT__
     [self _computeNodeAndLineColors];
 #endif
@@ -516,7 +520,7 @@
 }
 
 - (void)_computeCompactNodePositions {
-  GICompactLayoutResult* result = [GICompactLayout computeWithNodes:_nodes layers:_layers lines:_lines branches:_branches mutation:self];
+  GICompactLayoutResult* result = [GICompactLayout placeColumnsWithNodes:_nodes layers:_layers lines:_lines branches:_branches mutation:self];
   _size = result.size;
   _compactCommitBranches = result.owningBranches;
   _branches = [result.orderedBranches mutableCopy];

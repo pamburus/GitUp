@@ -31,10 +31,18 @@ public final class GICompactLayout: NSObject {
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
         mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult {
+        let columns = placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches, mutation: mutation)
+        return finish(columns, lines: lines, layers: layers, mutation: mutation)
+    }
+
+    @objc public static func placeColumns(
+        nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
+        mutation: any GICompactLayoutMutation
+    ) -> GICompactLayoutResult {
         var spacing: UInt = 4
         while true {
             let result = autoreleasepool {
-                compute(nodes: nodes, layers: layers, lines: lines, branches: branches, spacing: spacing, mutation: mutation)
+                placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches, spacing: spacing, mutation: mutation)
             }
             if let result { return result }
             spacing &*= 2
@@ -43,6 +51,22 @@ public final class GICompactLayout: NSObject {
 
     /// One pass returns nil when its bounded lane search needs more room.
     @objc public static func compute(
+        nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
+        spacing: UInt, mutation: any GICompactLayoutMutation
+    ) -> GICompactLayoutResult? {
+        guard let columns = placeColumns(nodes: nodes, layers: layers, lines: lines, branches: branches,
+                                         spacing: spacing, mutation: mutation) else { return nil }
+        return finish(columns, lines: lines, layers: layers, mutation: mutation)
+    }
+
+    private static func finish(_ columns: GICompactLayoutResult, lines: [GILine], layers: [GILayer],
+                               mutation: any GICompactLayoutMutation) -> GICompactLayoutResult {
+        let height = applyBendSpacing(lines: lines, layers: layers, mutation: mutation)
+        return GICompactLayoutResult(size: CGSize(width: columns.size.width, height: height),
+                                     owningBranches: columns.owningBranches, orderedBranches: columns.orderedBranches)
+    }
+
+    private static func placeColumns(
         nodes: [GINode], layers: [GILayer], lines: [GILine], branches: [GIBranch],
         spacing: UInt, mutation: any GICompactLayoutMutation
     ) -> GICompactLayoutResult? {
@@ -215,6 +239,16 @@ public final class GICompactLayout: NSObject {
             mutation.sortNodes(in: layer)
             for case let node as GINode in layer.nodes { maxX = max(maxX, node.x) }
         }
+        let ordered = branches.sorted {
+            NSNumber(value: Double($0.tipNode?.x ?? 0)).compare(NSNumber(value: Double($1.tipNode?.x ?? 0))) == .orderedAscending
+        }
+        return GICompactLayoutResult(size: CGSize(width: maxX, height: layers.last?.y ?? 0),
+                                     owningBranches: ownership.owningBranches, orderedBranches: ordered)
+    }
+
+    @objc public static func applyBendSpacing(lines: [GILine], layers: [GILayer],
+                                              mutation: any GICompactLayoutMutation) -> CGFloat {
+        guard !layers.isEmpty else { return 0 }
         // Preserve the selected columns while providing blank rows for bends.
         // Replanning can expose a different adjacent span after room is added.
         // Positions increase monotonically with fixed columns; once every
@@ -231,10 +265,6 @@ public final class GICompactLayout: NSObject {
             }
             if !changed { break }
         }
-        let ordered = branches.sorted {
-            NSNumber(value: Double($0.tipNode?.x ?? 0)).compare(NSNumber(value: Double($1.tipNode?.x ?? 0))) == .orderedAscending
-        }
-        return GICompactLayoutResult(size: CGSize(width: maxX, height: layers.last?.y ?? 0),
-                                     owningBranches: ownership.owningBranches, orderedBranches: ordered)
+        return layers.last?.y ?? 0
     }
 }
