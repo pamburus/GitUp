@@ -16,6 +16,7 @@ public final class GICompactLineRenderer: NSObject {
         let parents = first.commit?.parents as? [GCCommit] ?? []
         let merge = incoming != nil && parents.count > 1 &&
             parents.first?.isEqual(to: incoming?.commit) != true
+        var trunkStroke = line.isBranchMainLine
         var prefix = true
         var mergePrefix = merge
         var firstParentColor = colorForNode(firstReal)
@@ -25,7 +26,16 @@ public final class GICompactLineRenderer: NSObject {
         for span in planner.ranges(for: line) {
             let child = nodes[span.location]
             let parent = nodes[NSMaxRange(span)]
-            if !child.isDummy { firstParentColor = colorForNode(child) }
+            if !child.isDummy {
+                firstParentColor = colorForNode(child)
+                // One drawing line can contain edges from several trunks.
+                // Keep the real edge's width through all intervening dummy waits.
+                trunkStroke = line.isBranchMainLine
+                if child.parentCount > 0, child.parent(at: 0) === nodes[span.location + 1],
+                   let continuation = child.compactFirstParentIsTrunkContinuation {
+                    trunkStroke = continuation.boolValue
+                }
+            }
             if child === firstReal { prefix = false }
             if let incoming, child.layer.index >= incoming.layer.index { mergePrefix = false }
             let start = position(CGPoint(x: child.x, y: child.layer.y))
@@ -46,7 +56,7 @@ public final class GICompactLineRenderer: NSObject {
             // the most recent real child's color, rather than their ancestor's.
             let color = mergePrefix ? incoming.map(colorForNode) ?? firstParentColor : firstParentColor
             context.saveGState()
-            context.setLineWidth(line.isBranchMainLine && !dashed ? 8 : 2)
+            context.setLineWidth(trunkStroke && !dashed ? 8 : 2)
             context.setLineJoin(.round)
             context.setLineDash(phase: 0, lengths: dashed ? [4, 2] : [])
             context.setStrokeColor(color.cgColor)

@@ -183,6 +183,26 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Only the continuing trunk has a thick stroke at a shared first parent")
+    func compactForkStrokeWidths() throws {
+        try withGraph("r0 - a1(r0) - a2 - a3 - a4<main>\nf0(a1)<topic>\ng0(a1)<other>") { graph, history in
+            for case let node as GINode in graph.nodes { node.setValue(0.0, forKey: "x") }
+            // Reproduce a trunk continuation carried by a secondary drawing line.
+            // Stroke ownership was assigned from the first-parent graph at layout time.
+            let main = try #require(graph.node(for: history.mockCommit(withName: "a4"))).primaryLine
+            main?.branch.setValue(nil, forKey: "mainLine")
+            for (name, parentName, thick) in [("a1", "r0", true), ("a2", "a1", true),
+                                              ("f0", "a1", false), ("g0", "a1", false)] {
+                let child = try #require(graph.node(for: history.mockCommit(withName: name)))
+                let parent = try #require(graph.node(for: history.mockCommit(withName: parentName)))
+                let bitmap = try compactLineBitmap(line: child.primaryLine, graph: graph) { _ in .red }
+                let y = Int(30 + (12 - (child.layer.y + parent.layer.y) / 2) * 30)
+                #expect(try compactPixel(bitmap, x: 32, y: y)[3] == 255)
+                #expect(try compactPixel(bitmap, x: 35, y: y)[3] == (thick ? 255 : 0))
+            }
+        }
+    }
+
     @Test("Swift compact strokes carry the last real child's color across dummy waits")
     func swiftCompactRendererWaitingColor() throws {
         try withGraph("r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>") { graph, history in
