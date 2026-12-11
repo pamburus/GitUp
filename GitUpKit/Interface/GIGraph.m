@@ -573,6 +573,19 @@
   NSUInteger numColors = colors.count;
 
   if (_options & kGIGraphOption_CompactLayout) {
+    // A remote branch may share a drawing line with a merge connector. Track
+    // its first-parent history even after the ref advances beyond a junction.
+    NSMutableIndexSet* branchHistory = [NSMutableIndexSet indexSet];
+    for (GINode* tip in _nodesWithReferences) {
+      GCHistoryCommit* commit = tip.commit;
+      if (!commit.localBranches.count && !commit.remoteBranches.count) {
+        continue;
+      }
+      while (commit && ![branchHistory containsIndex:commit.autoIncrementID]) {
+        [branchHistory addIndex:commit.autoIncrementID];
+        commit = commit.parents.firstObject;
+      }
+    }
     [GICompactBranchColors applyWithNodes:_nodes lines:_lines branches:_branches owningBranches:_compactCommitBranches palette:colors
                             setNodeColor:^(GINode* node, NSColor* color) {
                               node.color = color;
@@ -580,11 +593,9 @@
                                 GCHistoryCommit* parent = node.commit.parents.firstObject;
                                 GIBranch* owner = _compactCommitBranches[@(node.commit.autoIncrementID)];
                                 GIBranch* parentOwner = parent ? _compactCommitBranches[@(parent.autoIncrementID)] : nil;
-                                // A named tip can sit on a secondary drawing line even when
-                                // its only parent is the continuation of that branch.
-                                BOOL branchTip = node.commit.parents.count == 1 &&
-                                                 (node.commit.localBranches.count || node.commit.remoteBranches.count);
-                                if ((owner && owner == parentOwner) || branchTip) {
+                                BOOL linearBranchEdge = node.commit.parents.count == 1 &&
+                                                        [branchHistory containsIndex:node.commit.autoIncrementID];
+                                if ((owner && owner == parentOwner) || linearBranchEdge) {
                                   node.compactFirstParentIsTrunkContinuation = YES;
                                 }
                               }
