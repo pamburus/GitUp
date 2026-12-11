@@ -203,6 +203,20 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A remote branch tip keeps a thick first-parent stroke on a secondary line")
+    func compactRemoteTipFirstParentStroke() throws {
+        try withGraph("r0 - a1(r0) - a2 - a3 - a4<main>\nf0(a1)[origin/stable]") { graph, history in
+            let tip = try #require(graph.node(for: history.mockCommit(withName: "f0")))
+            let parent = try #require(graph.node(for: history.mockCommit(withName: "a1")))
+            let line = try #require(tip.primaryLine)
+            line.branch.setValue(nil, forKey: "mainLine")
+            for case let node as GINode in graph.nodes { node.setValue(0.0, forKey: "x") }
+            let bitmap = try compactLineBitmap(line: line, graph: graph) { _ in .red }
+            let y = Int(30 + (12 - (tip.layer.y + parent.layer.y) / 2) * 30)
+            #expect(try compactPixel(bitmap, x: 35, y: y)[3] == 255)
+        }
+    }
+
     @Test("Swift compact strokes carry the last real child's color across dummy waits")
     func swiftCompactRendererWaitingColor() throws {
         try withGraph("r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8<main>\nf0(r0)<topic>") { graph, history in

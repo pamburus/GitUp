@@ -580,7 +580,11 @@
                                 GCHistoryCommit* parent = node.commit.parents.firstObject;
                                 GIBranch* owner = _compactCommitBranches[@(node.commit.autoIncrementID)];
                                 GIBranch* parentOwner = parent ? _compactCommitBranches[@(parent.autoIncrementID)] : nil;
-                                if (owner && owner == parentOwner) {
+                                // A named tip can sit on a secondary drawing line even when
+                                // its only parent is the continuation of that branch.
+                                BOOL branchTip = node.commit.parents.count == 1 &&
+                                                 (node.commit.localBranches.count || node.commit.remoteBranches.count);
+                                if ((owner && owner == parentOwner) || branchTip) {
                                   node.compactFirstParentIsTrunkContinuation = YES;
                                 }
                               }
