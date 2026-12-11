@@ -19,6 +19,7 @@ public final class GICompactBranchOwnership: NSObject {
         // Reorder only paths with one parent throughout their exclusive history.
         // Merge paths and commits already claimed by another trunk stay put.
         var siblingsByOwner: [ObjectIdentifier: [Int]] = [:]
+        var topicOwners: [ObjectIdentifier: ObjectIdentifier] = [:]
         var forkLengths: [Int: UInt] = [:]
         for (index, branch) in trunkBranches.enumerated() {
             var commit = branch.tipNode?.commit
@@ -31,6 +32,7 @@ public final class GICompactBranchOwnership: NSObject {
                 commit = current.parents?.first as? GCHistoryCommit
             }
             if pureTopic, let fork = commit, let owner = owners[fork.autoIncrementID] {
+                topicOwners[ObjectIdentifier(branch)] = ObjectIdentifier(owner)
                 siblingsByOwner[ObjectIdentifier(owner), default: []].append(index)
                 forkLengths[index] = lengths[NSNumber(value: fork.autoIncrementID)]?.uintValue ?? 0
             }
@@ -45,6 +47,29 @@ public final class GICompactBranchOwnership: NSObject {
             }
             for (slot, source) in zip(siblings, ordered) {
                 displayed[slot] = trunkBranches[source]
+            }
+        }
+        // A topic can move next to its fork within a run of linear topics.
+        // Keep each merge trunk in its ranked slot and preserve sibling order.
+        var regions: [ObjectIdentifier: Int] = [:]
+        var region = 0
+        for branch in displayed {
+            if topicOwners[ObjectIdentifier(branch)] == nil { region += 1 }
+            regions[ObjectIdentifier(branch)] = region
+        }
+        topicOwners = topicOwners.filter { regions[$0.key] == regions[$0.value] }
+        var children: [ObjectIdentifier: [GIBranch]] = [:]
+        for branch in displayed {
+            if let owner = topicOwners[ObjectIdentifier(branch)] {
+                children[owner, default: []].append(branch)
+            }
+        }
+        var pending = Array(displayed.filter { topicOwners[ObjectIdentifier($0)] == nil }.reversed())
+        displayed.removeAll(keepingCapacity: true)
+        while let branch = pending.popLast() {
+            displayed.append(branch)
+            if let topics = children[ObjectIdentifier(branch)] {
+                pending.append(contentsOf: topics.reversed())
             }
         }
         owningBranches = Dictionary(uniqueKeysWithValues: owners.map {

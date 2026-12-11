@@ -1627,6 +1627,20 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A nested topic sits beside its fork within a run of linear topics")
+    func nestedTopicFollowsFork() throws {
+        let notation = "r0 - a1(r0) - a2 - a3<main>\nf0(a1) - f1<feature>\ng0(a1)<other>\nh0(f0)<nested>"
+        try withGraph(notation, compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            let ranked = try ["a3", "f1", "g0", "h0"].map { name in
+                let tip = try #require(history.mockCommit(withName: name))
+                return try #require(branches.first { $0.tipNode.commit === tip })
+            }
+            let ownership = GICompactBranchOwnership(trunkBranches: ranked, lengths: [:])
+            #expect(ownership.displayBranches == [ranked[0], ranked[1], ranked[3], ranked[2]])
+        }
+    }
+
     @Test("Swift sibling ordering leaves merge paths in their ranked slots")
     func swiftSiblingOrderingPreservesMergeSlots() throws {
         let main = "r0 - a1(r0)" + (2...8).map { " - a\($0)" }.joined() + "<main>"

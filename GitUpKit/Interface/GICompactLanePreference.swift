@@ -86,6 +86,17 @@ public final class GICompactLanePreference: NSObject {
         }
         var incoming = sourceOwner == nil ? nil : directParent.flatMap { owners[NSNumber(value: $0.autoIncrementID)] }
         if let lane = incoming, abs(lane.doubleValue - source) < 0.000001 { incoming = nil }
+        // When a side path rejoins its source trunk through a first parent,
+        // keep the merge beside that trunk. Its secondary parent already
+        // has a separate drawing line.
+        if sourceOwner == nil,
+           let last = path.last(where: { !$0.isDummy }),
+           let parent = last.commit?.parents?.first as? GCHistoryCommit,
+           let end = nodes.last, end.commit?.isEqual(to: parent) == true,
+           end.x == source, end.primaryLine === nodes.first?.primaryLine {
+            self.init(sourceLane: source, owned: false, incomingLane: nil)
+            return
+        }
         if incoming == nil {
             incoming = GICompactPathAnalysis.incomingLane(in: path, owners: owners, sourceLane: source)
         }
