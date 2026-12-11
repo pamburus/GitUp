@@ -574,7 +574,18 @@
 
   if (_options & kGIGraphOption_CompactLayout) {
     [GICompactBranchColors applyWithNodes:_nodes lines:_lines branches:_branches owningBranches:_compactCommitBranches palette:colors
-                            setNodeColor:^(GINode* node, NSColor* color) { node.color = color; }
+                            setNodeColor:^(GINode* node, NSColor* color) {
+                              node.color = color;
+                              if (!node.isDummy) {
+                                GCHistoryCommit* parent = node.commit.parents.firstObject;
+                                GIBranch* owner = _compactCommitBranches[@(node.commit.autoIncrementID)];
+                                GIBranch* parentOwner = parent ? _compactCommitBranches[@(parent.autoIncrementID)] : nil;
+                                // A trunk tip has no newer continuation to distinguish at the fork.
+                                if (owner && parentOwner && (owner == parentOwner || parentOwner.tipNode.commit != parent)) {
+                                  node.compactFirstParentIsTrunkContinuation = @(owner == parentOwner);
+                                }
+                              }
+                            }
                             setLineColor:^(GILine* line, NSColor* color) { line.color = color; }];
     return;
   }

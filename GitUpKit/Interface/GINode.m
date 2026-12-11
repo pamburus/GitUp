@@ -44,6 +44,7 @@
 }
 
 - (void)dealloc {
+  [_compactFirstParentIsTrunkContinuation release];
 #if __GI_HAS_APPKIT__
   [_color release];
 #endif
