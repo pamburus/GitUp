@@ -43,7 +43,11 @@ public final class GICompactCurvePlanner: NSObject {
     }
 
     @objc public func spans(for line: GILine) -> [NSValue] {
-        (plannedSpans[ObjectIdentifier(line)] ?? []).map { NSValue(range: $0) }
+        ranges(for: line).map { NSValue(range: $0) }
+    }
+
+    func ranges(for line: GILine) -> [NSRange] {
+        plannedSpans[ObjectIdentifier(line)] ?? []
     }
 
     @objc(curveForNodes:span:)
@@ -74,7 +78,7 @@ public final class GICompactCurvePlanner: NSObject {
         CGPoint(x: node.x, y: node.layer.y)
     }
 
-    private func nodes(for line: GILine) -> [GINode] {
+    func nodes(for line: GILine) -> [GINode] {
         lineNodes[ObjectIdentifier(line)] ?? []
     }
 
