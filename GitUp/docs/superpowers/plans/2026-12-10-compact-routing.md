@@ -265,3 +265,15 @@ The user replaced the angled-only length experiments with a common-target rule. 
 ### 2026-12-10 — Restore full common-target handles (uncommitted)
 
 The user rejected the shortened preview. Restore both handles to full distance toward the common target (`commonTargetHandleScale = 1.0`), so mixed bends have coincident control tips again. The target remains halfway along the vertical side; the vertical handle is half the actual local bend height. Keep preferred half-height bend spacing. Update geometry and rendering expectations: all 268 tests pass, touched-file diagnostics contain no warnings, Application builds and launches. This supersedes both shortened-handle experiments; changes remain uncommitted.
+
+
+### 2026-12-11 — Nested closed paths reserve inner lanes first (uncommitted)
+
+User report in this GitUp repository: the path containing 1d9115ce crosses the path containing 6ae99632 and the second-parent route from 016f5967. Debugger inspection showed the enclosing path at x=2.5, both nested paths at x=1.5, and their shared trunk at x=3.5. These crossings follow from lane order, not control handles.
+
+- [x] Order closed feature paths by increasing layer span before reserving lanes, preserving original order on equal spans and the existing feature/integration placement categories. Short nested paths can reserve inner lanes before enclosing paths choose an outer lane or the opposite side.
+- [x] Add a scratch-history placement-order regression (fails before the fix) and mirrored scratch geometry tests checking every pair of resolved curves on enclosing/nested paths for intersections. Update the one affected coordinator column snapshot. Retained tests do not access real repositories.
+- [x] Verify the actual report: enclosing 1d9115ce moves to x=1.5; 6ae99632 and the second-parent branch move to x=2.5, inside the x=3.5 trunk. Independently sample exported runtime cubic pieces at 1/32-row intervals using 48-step inversion: zero proper crossings for each pair of the three reported routes. Common endpoint touches are excluded. The screenshot confirms the nested arrangement; unrelated crossings elsewhere are not claimed fixed.
+- [x] All 271 tests pass; Application builds and runs; no warnings in touched grouping/test files; whitespace checks pass. Preserve all scratch repositories and keep the change uncommitted for review.
+
+Local artifacts: `/tmp/gitup-layout-reproduction/gitup-nested-lanes-after.json` and `gitup-nested-lanes-after.png`. Continue broader routing correctness before adaptive staleness or algorithm optimization.

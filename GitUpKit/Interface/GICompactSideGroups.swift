@@ -130,8 +130,18 @@ public final class GICompactSideGroups: NSObject {
                 features.append(line)
             }
         }
-        // Closed spin-offs reserve nearby lanes before longer merge paths.
-        lines.append(contentsOf: features)
+        // Short closed paths need inner lanes. Placing an enclosing path first
+        // leaves it between the trunk and later nested departures/arrivals.
+        let orderedFeatures = features.enumerated().sorted { a, b in
+            func extent(_ line: GILine) -> UInt {
+                guard let first = line.nodes.first as? GINode,
+                      let last = line.nodes.last as? GINode else { return 0 }
+                return last.layer.index - first.layer.index
+            }
+            let firstExtent = extent(a.element), secondExtent = extent(b.element)
+            return firstExtent == secondExtent ? a.offset < b.offset : firstExtent < secondExtent
+        }.map(\.element)
+        lines.append(contentsOf: orderedFeatures)
         lines.append(contentsOf: integrations)
         var laterContinuations: [GILine] = []
         for line in continuations {
