@@ -400,8 +400,8 @@ struct GraphLayoutTests {
             let expectedLines: [CGFloat]
             let expectedSize: CGSize
             if notation.hasPrefix("r0") {
-                expectedNodes = [4, 2, 1, 4, 2, 1, 3, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 2]
-                expectedLines = [4, 2, 1, 1, 3, 0]
+                expectedNodes = [4, 2, 1, 4, 2, 3, 1, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 2]
+                expectedLines = [4, 2, 1, 3, 1, 0]
                 expectedSize = CGSize(width: 4, height: 11)
             } else if notation.contains("origin/topic") {
                 expectedNodes = [2, 1, 3, 2, 1, 3, 2, 1, 3, 2, 1, 3, 3, 1, 3, 3]
@@ -1341,6 +1341,49 @@ struct GraphLayoutTests {
             let owners: [NSNumber: NSNumber] = [NSNumber(value: merge.autoIncrementID): NSNumber(value: source), NSNumber(value: fork.autoIncrementID): NSNumber(value: source), NSNumber(value: otherFork.autoIncrementID): NSNumber(value: source + 1)]
             let ordered = groups.orderedLines([integration, feature], owners: owners)
             #expect(Array(ordered.suffix(2)) == [feature, integration])
+        }
+    }
+
+    @Test("Nested side paths reserve inner lanes before enclosing paths")
+    func nestedSidePathsPlaceInnerFirst() throws {
+        let notation = "a0 - a1 - a2 - a3 - a4 - a5 - a6\nf0(a0)\ng0(a3)\nm0(a6,g0) - a7(m0) - a8 - a9 - a10\nm1(a10,f0)<main>"
+        try withGraph(notation, compact: false) { graph, history in
+            let groups = try sideGroups(for: graph)
+            let paths = try #require(graph.lines as? [GILine]).filter { !$0.isBranchMainLine }
+            let a0 = try #require(history.mockCommit(withName: "a0"))
+            let a3 = try #require(history.mockCommit(withName: "a3"))
+            let outer = try #require(paths.first { ($0.nodes.last as? GINode)?.commit == a0 })
+            let inner = try #require(paths.first { ($0.nodes.last as? GINode)?.commit == a3 })
+            let owners: [NSNumber: NSNumber] = Dictionary(uniqueKeysWithValues: [outer, inner].flatMap { line in
+                [line.nodes.first as? GINode, line.nodes.last as? GINode].compactMap { $0?.commit }.map {
+                    (NSNumber(value: $0.autoIncrementID), NSNumber(value: 0))
+                }
+            })
+            let ordered = groups.orderedLines([outer, inner], owners: owners)
+            let innerIndex = try #require(ordered.firstIndex(of: inner))
+            let outerIndex = try #require(ordered.firstIndex(of: outer))
+            #expect(innerIndex < outerIndex)
+        }
+    }
+
+    @Test("Enclosing side paths leave nested bends clear", arguments: [-1.0, 1.0])
+    func nestedSidePathsAvoidCrossings(direction: Double) throws {
+        let notation = "a0 - a1 - a2 - a3 - a4 - a5 - a6\nf0(a0)\ng0(a3)\nm0(a6,g0) - a7(m0) - a8 - a9 - a10\nm1(a10,f0)<main>"
+        try withGraph(notation) { graph, history in
+            let a0 = try #require(history.mockCommit(withName: "a0"))
+            let a3 = try #require(history.mockCommit(withName: "a3"))
+            let paths = try #require(graph.lines as? [GILine]).filter { !$0.isBranchMainLine }
+            let outer = try #require(paths.first { ($0.nodes.last as? GINode)?.commit == a0 })
+            let inner = try #require(paths.first { ($0.nodes.last as? GINode)?.commit == a3 })
+            for case let node as GINode in graph.nodes { node.setValue(node.x * direction, forKey: "x") }
+            let planner = GICompactCurvePlanner(graph: graph)
+            func curves(_ line: GILine) throws -> [GICompactCurve] {
+                let nodes = try #require(line.nodes as? [GINode])
+                return planner.spans(for: line).map { planner.curve(nodes: nodes, span: $0.rangeValue) }
+            }
+            for a in try curves(outer) {
+                for b in try curves(inner) { #expect(!a.intersects(b)) }
+            }
         }
     }
 
