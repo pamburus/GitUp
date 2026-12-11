@@ -580,9 +580,8 @@
                                 GCHistoryCommit* parent = node.commit.parents.firstObject;
                                 GIBranch* owner = _compactCommitBranches[@(node.commit.autoIncrementID)];
                                 GIBranch* parentOwner = parent ? _compactCommitBranches[@(parent.autoIncrementID)] : nil;
-                                // A trunk tip has no newer continuation to distinguish at the fork.
-                                if (owner && parentOwner && (owner == parentOwner || parentOwner.tipNode.commit != parent)) {
-                                  node.compactFirstParentIsTrunkContinuation = @(owner == parentOwner);
+                                if (owner && owner == parentOwner) {
+                                  node.compactFirstParentIsTrunkContinuation = YES;
                                 }
                               }
                             }

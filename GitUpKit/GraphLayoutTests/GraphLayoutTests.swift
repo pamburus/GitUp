@@ -183,7 +183,7 @@ struct GraphLayoutTests {
         }
     }
 
-    @Test("Only the continuing trunk has a thick stroke at a shared first parent")
+    @Test("A shared first parent preserves thick branch strokes and its trunk continuation")
     func compactForkStrokeWidths() throws {
         try withGraph("r0 - a1(r0) - a2 - a3 - a4<main>\nf0(a1)<topic>\ng0(a1)<other>") { graph, history in
             for case let node as GINode in graph.nodes { node.setValue(0.0, forKey: "x") }
@@ -192,7 +192,7 @@ struct GraphLayoutTests {
             let main = try #require(graph.node(for: history.mockCommit(withName: "a4"))).primaryLine
             main?.branch.setValue(nil, forKey: "mainLine")
             for (name, parentName, thick) in [("a1", "r0", true), ("a2", "a1", true),
-                                              ("f0", "a1", false), ("g0", "a1", false)] {
+                                              ("f0", "a1", true), ("g0", "a1", true)] {
                 let child = try #require(graph.node(for: history.mockCommit(withName: name)))
                 let parent = try #require(graph.node(for: history.mockCommit(withName: parentName)))
                 let bitmap = try compactLineBitmap(line: child.primaryLine, graph: graph) { _ in .red }

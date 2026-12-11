@@ -18,8 +18,8 @@
 @class GCHistoryCommit, GILine, GILayer;
 
 @interface GINode : NSObject
-// Set for first-parent edges whose endpoints both belong to compact trunks.
-@property(nonatomic, readonly) NSNumber* _Nullable compactFirstParentIsTrunkContinuation;
+// True when the first-parent edge continues the same compact trunk.
+@property(nonatomic, readonly) BOOL compactFirstParentIsTrunkContinuation;
 // Horizontal graph coordinate; mutation remains internal to layout.
 @property(nonatomic, readonly) CGFloat x;
 @property(nonatomic, readonly) GILayer* layer;  // NOT RETAINED

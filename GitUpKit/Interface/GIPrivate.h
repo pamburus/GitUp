@@ -33,7 +33,7 @@ extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger delete
 @end
 
 @interface GINode ()
-@property(nonatomic, retain) NSNumber* compactFirstParentIsTrunkContinuation;
+@property(nonatomic) BOOL compactFirstParentIsTrunkContinuation;
 #if __GI_HAS_APPKIT__
 @property(nonatomic, strong) NSColor* color;
 #endif
