@@ -105,7 +105,7 @@ public final class GICompactSideGroups: NSObject {
             return branch.mainLine
         }
         var integrations: [GILine] = []
-        var features: [GILine] = []
+        var features: [(line: GILine, extent: UInt)] = []
         var continuations: [GILine] = []
         for line in allLines where !line.isBranchMainLine {
             let nodes = line.nodes as? [GINode] ?? []
@@ -127,34 +127,30 @@ public final class GICompactSideGroups: NSObject {
             if integration {
                 integrations.append(line)
             } else {
-                features.append(line)
+                let extent = (nodes.last?.layer.index ?? 0) - (nodes.first?.layer.index ?? 0)
+                features.append((line, extent))
             }
         }
         // Short closed paths need inner lanes. Placing an enclosing path first
         // leaves it between the trunk and later nested departures/arrivals.
-        let orderedFeatures = features.enumerated().sorted { a, b in
-            func extent(_ line: GILine) -> UInt {
-                guard let first = line.nodes.first as? GINode,
-                      let last = line.nodes.last as? GINode else { return 0 }
-                return last.layer.index - first.layer.index
-            }
-            let firstExtent = extent(a.element), secondExtent = extent(b.element)
-            return firstExtent == secondExtent ? a.offset < b.offset : firstExtent < secondExtent
-        }.map(\.element)
-        lines.append(contentsOf: orderedFeatures)
+        // Swift's stable sort preserves input order among equal extents.
+        features.sort { $0.extent < $1.extent }
+        lines.append(contentsOf: features.map(\.line))
         lines.append(contentsOf: integrations)
+        let integrationLines = Set(integrations)
         var laterContinuations: [GILine] = []
         for line in continuations {
             let child = (line.nodes.first as? GINode)
-            if let primary = child?.primaryLine, integrations.contains(primary) {
+            if let primary = child?.primaryLine, integrationLines.contains(primary) {
                 lines.append(line)
             } else {
                 laterContinuations.append(line)
             }
         }
+        var placedLines = Set(lines)
         for group in sideGroups {
             for branch in group {
-                if let mainLine = branch.mainLine, !lines.contains(mainLine) {
+                if let mainLine = branch.mainLine, placedLines.insert(mainLine).inserted {
                     lines.append(mainLine)
                 }
             }
