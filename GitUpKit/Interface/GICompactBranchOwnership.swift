@@ -6,7 +6,11 @@ public final class GICompactBranchOwnership: NSObject {
     @objc public let owningBranches: [NSNumber: GIBranch]
     @objc public let displayBranches: [GIBranch]
 
-    @objc public init(trunkBranches: [GIBranch], lengths: [NSNumber: NSNumber]) {
+    @objc public convenience init(trunkBranches: [GIBranch], lengths: [NSNumber: NSNumber]) {
+        self.init(trunkBranches: trunkBranches, lengths: lengths, groupActiveBranches: false)
+    }
+
+    public init(trunkBranches: [GIBranch], lengths: [NSNumber: NSNumber], groupActiveBranches: Bool) {
         var owners: [UInt: GIBranch] = [:]
         for branch in trunkBranches {
             var commit = branch.tipNode?.commit
@@ -75,8 +79,78 @@ public final class GICompactBranchOwnership: NSObject {
         owningBranches = Dictionary(uniqueKeysWithValues: owners.map {
             (NSNumber(value: $0.key), $0.value)
         })
-        displayBranches = displayed
+        displayBranches = groupActiveBranches ? Self.groupFrequentlyMergedBranches(displayed, owners: owners, topicOwners: topicOwners) : displayed
         super.init()
+    }
+
+    /// A merge links the branch carrying the merge commit to the branch
+    /// carrying its incoming parent. Count both directions together.
+    private static func groupFrequentlyMergedBranches(_ branches: [GIBranch],
+                                                      owners: [UInt: GIBranch],
+                                                      topicOwners: [ObjectIdentifier: ObjectIdentifier]) -> [GIBranch] {
+        let indices = Dictionary(uniqueKeysWithValues: branches.enumerated().map { (ObjectIdentifier($0.element), $0.offset) })
+        var links = Array(repeating: [Int: Int](), count: branches.count)
+        var merges = Array(repeating: 0, count: branches.count)
+        var lengths = Array(repeating: 0, count: branches.count)
+        for (index, branch) in branches.enumerated() {
+            var commit = branch.tipNode?.commit
+            while let current = commit, owners[current.autoIncrementID] === branch {
+                lengths[index] += 1
+                let parents = current.parents as? [GCHistoryCommit] ?? []
+                merges[index] += max(0, parents.count - 1)
+                for parent in parents.dropFirst() {
+                    if let owner = owners[parent.autoIncrementID], let other = indices[ObjectIdentifier(owner)], other != index {
+                        merges[other] += 1
+                        links[index][other, default: 0] += 1
+                        links[other][index, default: 0] += 1
+                    }
+                }
+                commit = parents.first
+            }
+        }
+
+        // Require more than one exclusive commit and an above-average
+        // exclusive history before moving a branch ahead of short topics.
+        let meanLength = lengths.reduce(0, +) / max(1, branches.count)
+        let trunks = branches.indices.filter { lengths[$0] > max(1, meanLength) && merges[$0] >= 2 }
+        guard trunks.count > 1 else { return branches }
+        let scores = lengths.indices.map { lengths[$0] + 2 * merges[$0] }
+        let ranked = trunks.sorted { a, b in
+            scores[a] == scores[b] ? a < b : scores[a] > scores[b]
+        }
+        var remaining = Set(trunks)
+        var result: [GIBranch] = []
+        for start in ranked where remaining.contains(start) {
+            var next: Int? = start
+            while let index = next {
+                remaining.remove(index)
+                result.append(branches[index])
+                next = links[index].keys.filter { remaining.contains($0) }.max { a, b in
+                    let left = links[index][a, default: 0]
+                    let right = links[index][b, default: 0]
+                    if left != right { return left < right }
+                    return scores[a] == scores[b] ? a > b : scores[a] < scores[b]
+                }
+            }
+        }
+        let promoted = Set(trunks)
+        // Place the remaining branches alternately outward, keeping the
+        // highest-ranked topics nearest the shared trunks on each side.
+        let others = branches.indices.filter { !promoted.contains($0) }
+        var left: [GIBranch] = []
+        var right: [GIBranch] = []
+        var onLeft: [ObjectIdentifier: Bool] = [:]
+        for index in others {
+            let branch = branches[index]
+            let key = ObjectIdentifier(branch)
+            // Nested topics follow their fork. Sending the two to opposite
+            // sides would introduce a connector across the whole graph.
+            let useLeft = topicOwners[key].flatMap { onLeft[$0] } ?? (left.count <= right.count)
+            onLeft[key] = useLeft
+            if useLeft { left.append(branch) }
+            else { right.append(branch) }
+        }
+        return left.reversed() + result + right
     }
 }
 

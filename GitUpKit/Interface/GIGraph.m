@@ -595,7 +595,7 @@
 }
 
 - (void)_computeCompactNodePositions {
-  GICompactLayoutResult* result = [GICompactLayout placeColumnsWithNodes:_nodes layers:_layers lines:_lines branches:_branches mutation:self];
+  GICompactLayoutResult* result = [GICompactLayout placeColumnsWithNodes:_nodes layers:_layers lines:_lines branches:_branches groupActiveBranches:(_options & kGIGraphOption_GroupActiveBranches) != 0 mutation:self];
   _size = result.size;
   _compactCommitBranches = result.owningBranches;
   _branches = [result.orderedBranches mutableCopy];

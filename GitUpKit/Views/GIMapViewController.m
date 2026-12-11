@@ -33,6 +33,7 @@
 #define kPersistentViewStateKey_ShowTagTips kPersistentViewStateKeyNamespace @"ShowTagTips"
 #define kPersistentViewStateKey_ShowRemoteBranchTips kPersistentViewStateKeyNamespace @"ShowRemoteBranchTips"
 #define kPersistentViewStateKey_ShowStaleBranchTips kPersistentViewStateKeyNamespace @"ShowStaleBranchTips"
+#define kPersistentViewStateKey_GroupActiveBranches kPersistentViewStateKeyNamespace @"GroupActiveBranches"
 #define kPersistentViewStateKey_CompactHistoryLayout kPersistentViewStateKeyNamespace @"CompactHistoryLayout"
 
 #define kPersistentViewStateKey_BranchesOfInterest kPersistentViewStateKeyNamespace @"BranchesOfInterest"
@@ -70,6 +71,7 @@
 
 @implementation GIMapViewController {
   BOOL _showsVirtualTips;
+  BOOL _groupActiveBranches;
   BOOL _compactHistoryLayout;
   BOOL _hidesTagTips;
   BOOL _hidesRemoteBranchTips;
@@ -80,6 +82,7 @@
 - (instancetype)initWithRepository:(GCLiveRepository*)repository {
   if ((self = [super initWithRepository:repository])) {
     _showsVirtualTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_HideVirtualTips] boolValue];
+    _groupActiveBranches = [[self.repository userInfoForKey:kPersistentViewStateKey_GroupActiveBranches] boolValue];
     _compactHistoryLayout = [[self.repository userInfoForKey:kPersistentViewStateKey_CompactHistoryLayout] boolValue];
     _hidesTagTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowTagTips] boolValue];
     _hidesRemoteBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowRemoteBranchTips] boolValue];
@@ -228,6 +231,9 @@
   GIGraphOptions options = kGIGraphOption_PreserveUpstreamRemoteBranchTips;
   if (_compactHistoryLayout) {
     options |= kGIGraphOption_CompactLayout;
+    if (_groupActiveBranches) {
+      options |= kGIGraphOption_GroupActiveBranches;
+    }
   }
   if (_showsVirtualTips) {
     options |= kGIGraphOption_ShowVirtualTips;
@@ -710,6 +716,10 @@
 }
 
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+  if (item.action == @selector(toggleGroupActiveBranches:)) {
+    [(NSMenuItem*)item setState:(_groupActiveBranches ? NSControlStateValueOn : NSControlStateValueOff)];
+    return _compactHistoryLayout;
+  }
   if (item.action == @selector(toggleCompactHistoryLayout:)) {
     [(NSMenuItem*)item setState:(_compactHistoryLayout ? NSControlStateValueOn : NSControlStateValueOff)];
     return YES;
@@ -848,6 +858,12 @@
 
 - (IBAction)toggleVirtualTips:(id)sender {
   self.showsVirtualTips = !_showsVirtualTips;
+}
+
+- (IBAction)toggleGroupActiveBranches:(id)sender {
+  _groupActiveBranches = !_groupActiveBranches;
+  [self.repository setUserInfo:@(_groupActiveBranches) forKey:kPersistentViewStateKey_GroupActiveBranches];
+  [self _reloadMap:YES];
 }
 
 - (IBAction)toggleCompactHistoryLayout:(id)sender {
