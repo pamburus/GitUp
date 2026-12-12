@@ -1798,6 +1798,25 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Topics of an unpromoted branch follow it outward, newest fork nearest")
+    func unpromotedBranchTopicsFollowFork() throws {
+        let trunks = "a0 - a1\nb0 - b1\na2(a1,b1)\nb2(b1,a2)\na3(a2,b2) - a4<one>\nb3(b2,a3) - b4<two>"
+        let side = "s0(a1) - s1 - s2 - s3<side>\nt0(s1)<older>\nu0(s2)<newer>\nx0<unrelated>"
+        try withGraph(trunks + "\n" + side, compact: false) { graph, history in
+            let branches = try #require(graph.branches as? [GIBranch])
+            // Unrelated history between the topics and their fork in rank order
+            // used to scatter them across both outer sides.
+            let ranked = try ["a4", "b4", "s3", "x0", "t0", "u0"].map { name in
+                let commit = try #require(history.mockCommit(withName: name))
+                return try #require(branches.first { $0.tipNode.commit === commit })
+            }
+            let ordered = GICompactBranchOwnership(trunkBranches: ranked, lengths: [:], groupActiveBranches: true).displayBranches
+            let side = try #require(ordered.firstIndex(of: ranked[2]))
+            #expect(Array(ordered[side...].prefix(3)) == [ranked[2], ranked[5], ranked[4]])
+            #expect(Set(ordered) == Set(ranked))
+        }
+    }
+
     @Test("Swift sibling ordering leaves merge paths in their ranked slots")
     func swiftSiblingOrderingPreservesMergeSlots() throws {
         let main = "r0 - a1(r0)" + (2...8).map { " - a\($0)" }.joined() + "<main>"

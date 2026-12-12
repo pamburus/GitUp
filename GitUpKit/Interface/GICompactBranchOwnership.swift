@@ -79,23 +79,26 @@ public final class GICompactBranchOwnership: NSObject {
         owningBranches = Dictionary(uniqueKeysWithValues: owners.map {
             (NSNumber(value: $0.key), $0.value)
         })
-        displayBranches = groupActiveBranches ? Self.groupFrequentlyMergedBranches(displayed, owners: owners, topicOwners: topicOwners) : displayed
+        displayBranches = groupActiveBranches ? Self.groupFrequentlyMergedBranches(displayed, owners: owners) : displayed
         super.init()
     }
 
     /// A merge links the branch carrying the merge commit to the branch
     /// carrying its incoming parent. Count both directions together.
     private static func groupFrequentlyMergedBranches(_ branches: [GIBranch],
-                                                      owners: [UInt: GIBranch],
-                                                      topicOwners: [ObjectIdentifier: ObjectIdentifier]) -> [GIBranch] {
+                                                      owners: [UInt: GIBranch]) -> [GIBranch] {
         let indices = Dictionary(uniqueKeysWithValues: branches.enumerated().map { (ObjectIdentifier($0.element), $0.offset) })
         var links = Array(repeating: [Int: Int](), count: branches.count)
         var merges = Array(repeating: 0, count: branches.count)
         var lengths = Array(repeating: 0, count: branches.count)
         var forks: [Int: Int] = [:]
+        var forkCommits: [Int: UInt] = [:]
+        // First-parent distance from the owning tip. A smaller value is a newer fork.
+        var depths: [UInt: Int] = [:]
         for (index, branch) in branches.enumerated() {
             var commit = branch.tipNode?.commit
             while let current = commit, owners[current.autoIncrementID] === branch {
+                depths[current.autoIncrementID] = lengths[index]
                 lengths[index] += 1
                 let parents = current.parents as? [GCHistoryCommit] ?? []
                 merges[index] += max(0, parents.count - 1)
@@ -110,6 +113,7 @@ public final class GICompactBranchOwnership: NSObject {
             }
             if let commit, let owner = owners[commit.autoIncrementID] {
                 forks[index] = indices[ObjectIdentifier(owner)]
+                forkCommits[index] = commit.autoIncrementID
             }
         }
 
@@ -138,38 +142,60 @@ public final class GICompactBranchOwnership: NSObject {
             }
         }
         let promoted = Set(trunks)
+        // A branch forking from another non-promoted branch follows that
+        // branch outward, so its fork connector stays beside the owning lane
+        // instead of crossing the unrelated lanes between alternating sides.
+        // The newest fork is nearest, keeping older fork connectors clear of
+        // the nearer topic lanes.
+        let others = branches.indices.filter { !promoted.contains($0) }
+        var followers: [Int: [Int]] = [:]
+        for index in others {
+            if let fork = forks[index], !promoted.contains(fork) {
+                followers[fork, default: []].append(index)
+            }
+        }
+        for (fork, list) in followers {
+            followers[fork] = list.sorted { a, b in
+                let left = forkCommits[a].flatMap { depths[$0] } ?? Int.max
+                let right = forkCommits[b].flatMap { depths[$0] } ?? Int.max
+                return left == right ? a < b : left < right
+            }
+        }
+        var emitted = Set<Int>()
+        func emit(_ index: Int, into list: inout [GIBranch]) {
+            guard emitted.insert(index).inserted else { return }
+            list.append(branches[index])
+            for follower in followers[index] ?? [] { emit(follower, into: &list) }
+        }
         // Place the remaining branches alternately outward, keeping the
         // highest-ranked topics nearest the shared trunks on each side.
-        let others = branches.indices.filter { !promoted.contains($0) }
         var left: [GIBranch] = []
         var right: [GIBranch] = []
-        var neighbours: [Int: [GIBranch]] = [:]
-        var onLeft: [ObjectIdentifier: Bool] = [:]
+        var neighbours: [Int: [Int]] = [:]
         for index in others {
-            let branch = branches[index]
-            let key = ObjectIdentifier(branch)
-            if let fork = forks[index], promoted.contains(fork) {
-                neighbours[fork, default: []].append(branch)
+            if let fork = forks[index] {
+                if promoted.contains(fork) { neighbours[fork, default: []].append(index) }
                 continue
             }
-            let useLeft = topicOwners[key].flatMap { onLeft[$0] } ?? (left.count <= right.count)
-            onLeft[key] = useLeft
-            if useLeft { left.append(branch) }
-            else { right.append(branch) }
+            if left.count <= right.count { emit(index, into: &left) }
+            else { emit(index, into: &right) }
         }
         // Keep each chain of directly merging long-lived branches adjacent.
         // Place its topics at the end of that chain, beside their fork group.
         var clustered: [GIBranch] = []
-        var topics: [GIBranch] = []
+        var topics: [Int] = []
         for (position, branch) in result.enumerated() {
             clustered.append(branch)
             guard let index = indices[ObjectIdentifier(branch)] else { continue }
             topics += neighbours[index] ?? []
             if position + 1 < result.count,
                let next = indices[ObjectIdentifier(result[position + 1])], links[index][next] != nil { continue }
-            clustered += topics
+            for topic in topics { emit(topic, into: &clustered) }
             topics.removeAll(keepingCapacity: true)
         }
+        // A fork cycle cannot occur, because an owner claims its history
+        // before later branches. Keep any unexpected leftover visible anyway.
+        for index in others where !emitted.contains(index) { emit(index, into: &right) }
         return left.reversed() + clustered + right
     }
 }
