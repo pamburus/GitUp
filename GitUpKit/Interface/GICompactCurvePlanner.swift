@@ -9,7 +9,7 @@ public final class GICompactCurvePlanner: NSObject {
         let last: ObjectIdentifier
     }
 
-    var alignmentConstraints: [(start: GILayer, end: GILayer, distance: CGFloat)] = []
+    public private(set) var alignmentConstraints: [(start: GILayer, end: GILayer, distance: CGFloat)] = []
 
     private struct AlignedCurve {
         let curve: GICompactCurve
@@ -90,6 +90,13 @@ public final class GICompactCurvePlanner: NSObject {
             if connectionSides[ObjectIdentifier(lastNode)] != 3, last + 1 < nodes.count,
                abs(nodes[last + 1].x - end.x) < 0.001 { exitDiagonal = false }
         }
+        // A split merge approach may have temporary columns strictly between
+        // its endpoints. Try a continuous bend through that open corridor.
+        // The planner checks intermediate commit dots and existing crossings
+        // before accepting the span.
+        if isInteriorMergeApproach(nodes, span) {
+            return GICompactCurve(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal)
+        }
         return GICompactCurve.route(start: start, end: end, entryDiagonal: entryDiagonal, exitDiagonal: exitDiagonal)
     }
 
@@ -115,6 +122,17 @@ public final class GICompactCurvePlanner: NSObject {
                 connectionSides[ObjectIdentifier(child), default: 0] |= delta < 0 ? 1 : 2
                 connectionSides[ObjectIdentifier(parent), default: 0] |= delta < 0 ? 2 : 1
             }
+        }
+    }
+
+    private func isInteriorMergeApproach(_ nodes: [GINode], _ span: NSRange) -> Bool {
+        let end = NSMaxRange(span)
+        guard span.location == 0, span.length > 1, !nodes[0].isDummy, !nodes[end].isDummy,
+              let parents = nodes[0].commit.parents as? [GCHistoryCommit],
+              parents.dropFirst().contains(where: { $0 === nodes[end].commit }) else { return false }
+        let direction: CGFloat = nodes[end].x > nodes[0].x ? 1 : -1
+        return (1...end).allSatisfy { index in
+            (index == end || nodes[index].isDummy) && direction * (nodes[index].x - nodes[index-1].x) > 0.001
         }
     }
 
@@ -198,7 +216,7 @@ public final class GICompactCurvePlanner: NSObject {
             for index in 1...mergeEnd where direction * (nodes[index].x - nodes[index - 1].x) < -0.001 {
                 monotone = false
             }
-            if width > 0.001 && height <= 2 * sqrt(2) * width && monotone {
+            if width > 0.001 && (height <= 2 * sqrt(2) * width || isInteriorMergeApproach(nodes, NSRange(location: 0, length: mergeEnd))) && monotone {
                 // Replace only this merge prefix, retaining older local bends.
                 arrivals = arrivals.filter { $0.value.location >= mergeEnd }
                 arrivals[mergeEnd] = NSRange(location: 0, length: mergeEnd)
@@ -489,6 +507,14 @@ public final class GICompactCurvePlanner: NSObject {
                                 if nodes[first] === otherNodes[otherFirst] || nodes[first] === otherNodes[otherEnd] ||
                                     nodes[end] === otherNodes[otherFirst] || nodes[end] === otherNodes[otherEnd] { continue }
                                 if curve.intersects(record.curve) {
+                                    // A continuous merge bend replaces the entire approach.
+                                    // Its crossing with this particular line can already
+                                    // occur before the final dummy-to-parent segment.
+                                    if isInteriorMergeApproach(nodes, proposed),
+                                       (first+1...end).contains(where: { step in
+                                           let old = self.curve(nodes: nodes, span: NSRange(location: step-1, length: 1))
+                                           return existingCrossing(original: old, nodes: nodes, edge: step, otherNodes: otherNodes)
+                                       }) { continue }
                                     let branch = branchKey(record.line)
                                     let crossing = Crossing(line: key, edge: edge, branch: branch)
                                     let existing: Bool

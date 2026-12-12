@@ -32,6 +32,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
 @implementation GIGraph {
   GICompactTipPromotion* _tipPromotion;
   NSUInteger _compactTipLimit;
+  NSTimeInterval _staleTime;
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
   NSMutableArray* _layers;
@@ -54,10 +55,18 @@ const NSInteger GICompactDefaultTipLimit = 5;
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit {
-  return [self initWithHistory:history options:options tipCommits:nil compactTipLimit:limit];
+  return [self initWithHistory:history options:options compactTipLimit:limit referenceDate:[NSDate date]];
+}
+
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit referenceDate:(NSDate*)referenceDate {
+  return [self initWithHistory:history options:options tipCommits:nil compactTipLimit:limit referenceDate:referenceDate];
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options tipCommits:(NSArray<GCHistoryCommit*>*)tipCommits compactTipLimit:(NSUInteger)limit {
+  return [self initWithHistory:history options:options tipCommits:tipCommits compactTipLimit:limit referenceDate:[NSDate date]];
+}
+
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options tipCommits:(NSArray<GCHistoryCommit*>*)tipCommits compactTipLimit:(NSUInteger)limit referenceDate:(NSDate*)referenceDate {
   if ((self = [super init])) {
     _history = history;
     _options = options;
@@ -71,6 +80,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
     _mapping = (GINode * __unsafe_unretained*)calloc(_history.nextAutoIncrementID, sizeof(GINode*));
 
     _compactTipLimit = limit;
+    _staleTime = referenceDate.timeIntervalSinceReferenceDate - kGIGraphStaleBranchInterval;
     [self _generateGraph];
     _compactMinimumRows = nil;
 #if DEBUG
@@ -175,7 +185,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
 }
 
 - (void)_generateGraph {
-  NSTimeInterval staleTime = [NSDate timeIntervalSinceReferenceDate] - kGIGraphStaleBranchInterval;
+  NSTimeInterval staleTime = _staleTime;
   GCOrderedSet* tips = [[GCOrderedSet alloc] init];
   NSMutableSet* upstreamTips = [[NSMutableSet alloc] init];
   GC_POINTER_LIST_ALLOCATE(skipList, 32);

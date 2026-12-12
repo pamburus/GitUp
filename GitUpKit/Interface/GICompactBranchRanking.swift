@@ -105,10 +105,18 @@ public final class GICompactTipPromotion: NSObject {
     @objc public let rows: [NSNumber: NSNumber]
     @objc public let localLabels: IndexSet
     @objc public let protectedTips: IndexSet
+    @objc public let eligibleTips: IndexSet
+    @objc public let virtualTips: IndexSet
 
     @objc public init(tips candidates: [GCHistoryCommit], ordered: [GCHistoryCommit], limit: Int) {
         let named = candidates.filter { !($0.localBranches?.isEmpty ?? true) || !($0.remoteBranches?.isEmpty ?? true) }
         let visible = Set(ordered.map(\.autoIncrementID))
+        eligibleTips = IndexSet(named.map { Int($0.autoIncrementID) })
+        let virtual = IndexSet(named.compactMap { tip -> Int? in
+            let children = tip.children as? [GCHistoryCommit] ?? []
+            return children.contains { visible.contains($0.autoIncrementID) } ? Int(tip.autoIncrementID) : nil
+        })
+        virtualTips = virtual
         var lengths: [UInt: Int] = [:]
         for commit in ordered.reversed() {
             let parent = commit.parents.first as? GCHistoryCommit
@@ -159,14 +167,13 @@ public final class GICompactTipPromotion: NSObject {
         protectedTips = IndexSet(permanent.map { Int($0) })
         var deferred = Set<UInt>()
         var labels = IndexSet()
-        for virtual in [false, true] {
+        for isVirtual in [false, true] {
             let eligible = named.filter { commit in
-                let hasChild = (commit.children as? [GCHistoryCommit] ?? []).contains { visible.contains($0.autoIncrementID) }
-                return hasChild == virtual && !permanent.contains(commit.autoIncrementID)
+                return virtual.contains(Int(commit.autoIncrementID)) == isVirtual && !permanent.contains(commit.autoIncrementID)
             }.sorted { $0.reverseTimeCompare($1) == .orderedAscending }
             for tip in eligible.dropFirst(limit) {
                 labels.insert(Int(tip.autoIncrementID))
-                if !virtual { deferred.insert(tip.autoIncrementID) }
+                if !isVirtual { deferred.insert(tip.autoIncrementID) }
             }
         }
 
