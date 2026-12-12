@@ -16,7 +16,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
-@class GCHistory, GCHistoryCommit, GILayer, GINode;
+@class GICompactCurvePlanner, GICompactTipPromotion, GCHistory, GCHistoryCommit, GILayer, GINode;
 
 typedef NS_OPTIONS(NSUInteger, GIGraphOptions) {
   kGIGraphOption_ShowVirtualTips = (1 << 0),
@@ -33,7 +33,10 @@ FOUNDATION_EXPORT NSString* const GICompactTipLimitKey;
 FOUNDATION_EXPORT const NSInteger GICompactDefaultTipLimit;
 
 @interface GIGraph : NSObject
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit referenceDate:(NSDate*)referenceDate;
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit;
+@property(nonatomic, readonly) GICompactCurvePlanner* compactCurvePlanner;
+@property(nonatomic, readonly) GICompactTipPromotion* tipPromotion;
 @property(nonatomic, readonly) NSIndexSet* locallyLabeledTips;
 @property(nonatomic, readonly) NSIndexSet* hiddenBranchTips;
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options;  // The history sorting order is irrelevant as the graph is generated starting from the leaves

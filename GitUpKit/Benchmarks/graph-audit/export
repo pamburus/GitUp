@@ -1,0 +1,19 @@
+#!/bin/sh
+# Build the checked-out GitUpKit, then run the exporter on this Mac.
+set -eu
+dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+if [ "$#" -lt 2 ]; then
+  echo 'usage: export REPOSITORY OUTPUT.json [--options MASK] [--limit N] [--as-of UNIX_SECONDS]' >&2
+  exit 2
+fi
+if [ -z "${GITUP_FRAMEWORK_DIR:-}" ]; then
+  dd=${GITUP_AUDIT_DERIVED_DATA:-"${TMPDIR:-/tmp}/gitup-graph-audit-build"}
+  xcodebuild -project "$dir/../../GitUpKit.xcodeproj" -scheme GraphLayoutTests \
+    -derivedDataPath "$dd" -destination 'platform=macOS' -quiet build-for-testing >&2
+  GITUP_FRAMEWORK_DIR="$dd/Build/Products/Debug"
+fi
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/gitup-graph-export.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+xcrun swiftc -module-cache-path "${GITUP_AUDIT_MODULE_CACHE:-$scratch/modules}" -O -target "$(uname -m)-apple-macos14" -F "$GITUP_FRAMEWORK_DIR" -framework GitUpKit \
+  -Xlinker -rpath -Xlinker "$GITUP_FRAMEWORK_DIR" "$dir/export.swift" -o "$scratch/export"
+LLVM_PROFILE_FILE="$scratch/layout.profraw" "$scratch/export" "$@"

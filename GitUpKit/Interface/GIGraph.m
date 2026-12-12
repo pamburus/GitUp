@@ -34,6 +34,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
 @implementation GIGraph {
   GICompactTipPromotion* _tipPromotion;
   NSUInteger _compactTipLimit;
+  NSTimeInterval _staleTime;
   GINode* __unsafe_unretained* _mapping;
   NSMutableArray* _branches;
   NSMutableArray* _layers;
@@ -52,6 +53,10 @@ const NSInteger GICompactDefaultTipLimit = 5;
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit {
+  return [self initWithHistory:history options:options compactTipLimit:limit referenceDate:[NSDate date]];
+}
+
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options compactTipLimit:(NSUInteger)limit referenceDate:(NSDate*)referenceDate {
   if ((self = [super init])) {
     _history = history;
     _options = options;
@@ -64,6 +69,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
     _mapping = (GINode * __unsafe_unretained*)calloc(_history.nextAutoIncrementID, sizeof(GINode*));
 
     _compactTipLimit = limit;
+    _staleTime = referenceDate.timeIntervalSinceReferenceDate - kStaleBranchInterval;
     [self _generateGraph];
     _compactMinimumRows = nil;
 #if DEBUG
@@ -118,7 +124,7 @@ const NSInteger GICompactDefaultTipLimit = 5;
 }
 
 - (void)_generateGraph {
-  NSTimeInterval staleTime = [NSDate timeIntervalSinceReferenceDate] - kStaleBranchInterval;
+  NSTimeInterval staleTime = _staleTime;
   GCOrderedSet* tips = [[GCOrderedSet alloc] init];
   NSMutableSet* upstreamTips = [[NSMutableSet alloc] init];
   GC_POINTER_LIST_ALLOCATE(skipList, 32);

@@ -3270,6 +3270,40 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("Converging merge tips can replace two bends across an existing first-row crossing")
+    func convergingMergesKeepOneBend() throws {
+        let notation = "a0 - a1 - a2\nf0(a0) - f1 - f2\ng0(f2) - g1<wait>\nm0(a2,f2)<left>\nn0(a2,f2)<right>"
+        try withGraph(notation, compact: false) { graph, history in
+            let destination = try #require(graph.node(for: history.mockCommit(withName: "f2")))
+            let common = try #require(graph.node(for: history.mockCommit(withName: "a2")))
+            // Keep another child above the destination, forcing one dummy row.
+            let wait = try #require(graph.node(for: history.mockCommit(withName: "g0")))
+            for case let node as GINode in graph.nodes { node.setValue(-40.0, forKey: "x") }
+            for case let layer as GILayer in graph.layers {
+                layer.setValue(layer.index == 0 ? 0.0 : 1.0 + Double(layer.index) * 3.0, forKey: "y")
+            }
+            destination.setValue(3.0, forKey: "x")
+            common.setValue(7.0, forKey: "x")
+            wait.setValue(3.0, forKey: "x")
+            let lines = try #require(graph.lines as? [GILine])
+            var approaches: [GILine] = []
+            for (name, x, intermediate) in [("m0", 5.0, 4.0), ("n0", 7.0, 5.0)] {
+                let child = try #require(graph.node(for: history.mockCommit(withName: name)))
+                child.setValue(x, forKey: "x")
+                let line = try #require(lines.first { line in
+                    guard let path = line.nodes as? [GINode], path.count >= 3 else { return false }
+                    return path[0] === child && path[1].isDummy && path[2] === destination
+                })
+                (line.nodes[1] as? GINode)?.setValue(intermediate, forKey: "x")
+                approaches.append(line)
+            }
+            let planner = GICompactCurvePlanner(graph: graph)
+            for line in approaches {
+                #expect(planner.spans(for: line).first?.rangeValue == NSRange(location: 0, length: 2))
+            }
+        }
+    }
+
     @Test("A short merge prefix preserves later bends and neighboring arrivals", arguments: [-1.0, 1.0])
     func shortMergePrefixPreservesLaterArrivals(direction: Double) throws {
         let notation = "r0 - a1(r0) - a2 - a3 - a4 - a5 - a6 - a7 - a8 - a9 - a10 - a11 - a12<main>\nf0(r0) - f1 - f2 - f3\nm0(a11,f3)\nm1(a12,f3,m0)<topic>\ng0(r0)<outer>"
