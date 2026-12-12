@@ -212,6 +212,18 @@ struct GraphLayoutTests {
         }
     }
 
+    @Test("A remote merge tip sits between its local branch and the branch it merged")
+    func remoteMergeTipBesideMergedBranch() throws {
+        let commits = "r0 - a1(r0) - a2 - a3\nl0(a1) - l1 - l2 - l3<local>\ns0(l2) - s1[origin/stable]\nm0(l3,s0)[origin/local]\na4(a3,s1) - a5<main>"
+        try withGraph(commits) { _, history in
+            // Mock commits are old, so keep stale branches visible.
+            let graph = try #require(GIGraph(history: history, options: GIGraphOptions(rawValue: 245), compactTipLimit: 5))
+            let merge = try x("m0", graph, history), first = try x("l3", graph, history), second = try x("s0", graph, history)
+            // Outside the local lane, its second-parent connector crossed that lane.
+            #expect((merge - first) * (second - merge) > 0)
+        }
+    }
+
     @Test("Deferred local tips share fork corridors instead of reserving full-height trunk columns")
     func deferredTipsUseForkCorridors() throws {
         try withGraph("a0 - a1 - a2 - a3 - a4 - a5<main>\nf0(a0)<topic>\ng0(a0)<other>") { _, history in

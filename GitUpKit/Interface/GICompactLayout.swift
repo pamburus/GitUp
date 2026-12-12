@@ -141,6 +141,7 @@ public final class GICompactLayout: NSObject {
                 reservations.reserve(lane: node.x, row: node.layer.index)
             }
         }
+        var mergeTips: [GILine] = []
         for line in grouping.orderedLines(lines, owners: owners) {
             let lineNodes = line.nodes as? [GINode] ?? []
             guard let tip = lineNodes.first else { continue }
@@ -229,6 +230,13 @@ public final class GICompactLayout: NSObject {
             for (child, parent) in zip(lineNodes, lineNodes.dropFirst()) {
                 reservations.reserveCrossing(fromLane: child.x, fromRow: child.layer.index, toLane: parent.x, toRow: parent.layer.index)
             }
+            if anchor != nil, path.count == 1, path[0] === tip, tip.commit.parents.count == 2 {
+                mergeTips.append(line)
+            }
+        }
+        relocateMergeTips(mergeTips, lines: lines, reservations: reservations, mutation: mutation) { lane in
+            lane >= trunks.origin && lane < trunks.origin + CGFloat(trunks.count * spacing)
+                && abs((lane - trunks.origin).remainder(dividingBy: CGFloat(spacing))) < 0.000001
         }
 
         // Insertion preserves every existing column's order.
@@ -307,6 +315,51 @@ public final class GICompactLayout: NSObject {
         }
         return GICompactLayoutResult(size: CGSize(width: maxX, height: layers.last?.y ?? 0),
                                      owningBranches: ownership.owningBranches, orderedBranches: ordered)
+    }
+
+    /// A remote merge tip without other own commits reaches its first parent
+    /// in one edge from any lane. Placing it beside the branch it merged keeps
+    /// the second-parent connector short and lets the tip's own lane disappear.
+    /// The tip moves only to a free lane strictly nearer that branch, between
+    /// both parents, so neither edge can reverse direction.
+    static func relocateMergeTips(_ tips: [GILine], lines: [GILine], reservations: GICompactLaneReservations,
+                                  mutation: any GICompactLayoutMutation, isTrunkLane: (CGFloat) -> Bool) {
+        guard !tips.isEmpty else { return }
+        var connectors: [ObjectIdentifier: [GILine]] = [:]
+        for line in lines {
+            if let source = line.nodes.first as? GINode {
+                connectors[ObjectIdentifier(source), default: []].append(line)
+            }
+        }
+        for line in tips {
+            guard let path = line.nodes as? [GINode], path.count > 1, !path[1].isDummy else { continue }
+            let tip = path[0], first = path[1]
+            let parents = tip.commit.parents as? [GCHistoryCommit] ?? []
+            guard let connector = connectors[ObjectIdentifier(tip)]?.first(where: { $0 !== line }),
+                  let route = connector.nodes as? [GINode],
+                  let target = route.dropFirst().first(where: { !$0.isDummy }),
+                  parents.count == 2, parents[1].isEqual(to: target.commit),
+                  first.x != target.x else { continue }
+            let waits = route.dropFirst().prefix { $0.isDummy }
+            let rows = NSRange(location: Int(tip.layer.index), length: waits.count + 1)
+            let step: CGFloat = first.x > target.x ? 1 : -1
+            var lane = target.x + step
+            while abs(lane - target.x) < abs(tip.x - target.x), (lane - first.x) * step < 0 {
+                // The connector's own waits do not block their lane.
+                let occupied = (reservations.occupied[NSNumber(value: Double(lane))] as? NSIndexSet)?.mutableCopy() as? NSMutableIndexSet
+                for node in waits where node.x == lane { occupied?.remove(Int(node.layer.index)) }
+                if isTrunkLane(lane) || occupied?.intersects(in: rows) == true {
+                    lane += step
+                    continue
+                }
+                mutation.place(node: tip, column: lane)
+                mutation.place(line: line, column: lane)
+                for node in waits { mutation.place(node: node, column: lane) }
+                mutation.place(line: connector, column: lane)
+                reservations.rows(for: lane).add(in: rows)
+                break
+            }
+        }
     }
 
     @objc public static func applyBendSpacing(lines: [GILine], layers: [GILayer],
