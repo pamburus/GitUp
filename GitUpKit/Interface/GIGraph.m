@@ -119,6 +119,80 @@
   return skipped;
 }
 
+// Returns YES if "commit" has a node, or would get one in "layer" because all its (non-skipped) children have nodes in previous layers
+static BOOL _IsPlacedOrReady(GCHistoryCommit* commit, GILayer* layer, GINode* __unsafe_unretained* _mapping, BOOL* skipped) {
+  if (MAP_COMMIT_TO_NODE(commit)) {
+    return YES;
+  }
+  for (GCHistoryCommit* child in commit.children) {
+    if (skipped && COMMIT_SKIPPED(child)) {
+      continue;
+    }
+    GINode* node = MAP_COMMIT_TO_NODE(child);
+    if (!node || (node.layer == layer)) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+// Returns YES if placing the merge commit "commit" in "layer" would leave one of its merged parents waiting for another of its children,
+// for instance when repeatedly merging a branch whose own history is still being laid out further up: each merge line would then run
+// in parallel to that branch until it catches up, building a staircase. Holding the merge back keeps it right above the merged commit.
+// Merged parents which are merges themselves are checked one level deeper, so that a merge of such a merge is held back too.
+static BOOL _ShouldHoldBackMerge(GCHistoryCommit* commit, GILayer* layer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, BOOL nested) {
+  NSArray* parents = commit.parents;
+  for (NSUInteger i = 1, count = parents.count; i < count; ++i) {
+    GCHistoryCommit* parent = parents[i];
+    for (GCHistoryCommit* child in parent.children) {
+      if ((child != commit) && !(skipped && COMMIT_SKIPPED(child)) && !_IsPlacedOrReady(child, layer, _mapping, skipped)) {
+        return YES;
+      }
+    }
+    if (nested && _ShouldHoldBackMerge(parent, layer, _mapping, skipped, NO)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+// Returns YES if the ready commit "commit" is a merge to hold back in "layer" (see _ShouldHoldBackMerge()). This is only possible if another commit
+// can be placed in this layer, otherwise the graph would not progress: as merges are comparatively rare, this is checked lazily once per layer
+// and cached in "canHoldBack" (-1 when unknown).
+static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, GILayer* layer, GILayer* previousLayer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, int* canHoldBack) {
+  if ((commit.parents.count < 2) || !_ShouldHoldBackMerge(commit, layer, _mapping, skipped, YES)) {
+    return NO;
+  }
+  if (*canHoldBack < 0) {
+    *canHoldBack = 0;
+    for (GINode* previousNode in previousLayer.nodes) {
+      for (GCHistoryCommit* candidate in (previousNode.dummy ? @[ previousNode.commit ] : previousNode.commit.parents)) {
+        if (_IsPlacedOrReady(candidate, layer, _mapping, skipped) && ((candidate.parents.count < 2) || !_ShouldHoldBackMerge(candidate, layer, _mapping, skipped, YES))) {
+          *canHoldBack = 1;
+          return YES;
+        }
+      }
+    }
+  }
+  return *canHoldBack;
+}
+
+// Returns YES if "commit" will get a non-dummy node in "layer" when reached from a node after "index" in the previous layer, as its first parent
+// or as the commit of a dummy node: leaving the commit to that line lets it continue straight, instead of ending at a merge line coming from the side
+static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* layer, GILayer* previousLayer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, int* canHoldBack) {
+  if (!_IsPlacedOrReady(commit, layer, _mapping, skipped) || _IsMergeHeldBack(commit, layer, previousLayer, _mapping, skipped, canHoldBack)) {
+    return NO;
+  }
+  NSArray* previousNodes = previousLayer.nodes;
+  for (NSUInteger i = index + 1, count = previousNodes.count; i < count; ++i) {
+    GINode* node = previousNodes[i];
+    if (node.dummy ? (node.commit == commit) : (node.commit.parents.firstObject == commit)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 - (void)_generateGraph {
   NSTimeInterval staleTime = [NSDate timeIntervalSinceReferenceDate] - kGIGraphStaleBranchInterval;
   GCOrderedSet* tips = [[GCOrderedSet alloc] init];
@@ -390,40 +464,48 @@
       // Create a new empty layer
       layer = [[GILayer alloc] initWithIndex:self.layers.count];
 
+      int canHoldBack = -1;  // Unknown until a merge commit needs to be held back in this layer
+      int* canHoldBackPointer = &canHoldBack;
+
+      GINode* (^nodeBlock)(GILine*, GCHistoryCommit*, GCHistoryCommit*) = ^(GILine* line, GCHistoryCommit* commit, GCHistoryCommit* alternateCommit) {
+        XLOG_DEBUG_CHECK(!MAP_COMMIT_TO_NODE(commit));
+
+        // Check if this commit is "ready" to be a node i.e. all its children have non-dummy nodes associated (but not on the current layer)
+        BOOL ready = YES;
+        for (GCHistoryCommit* child in commit.children) {
+          if (skipped && COMMIT_SKIPPED(child)) {
+            continue;
+          }
+          GINode* node = MAP_COMMIT_TO_NODE(child);
+          ready = node && (node.layer != layer);
+          if (!ready) {
+            break;
+          }
+        }
+        if (ready && _IsMergeHeldBack(commit, layer, previousLayer, _mapping, skipped, canHoldBackPointer)) {
+          ready = NO;
+        }
+
+        // Create new node (dummy if the commit is not ready)
+        GINode* node;
+        if (ready) {
+          node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:NO alternateCommit:nil];
+          MAP_COMMIT_TO_NODE(commit) = node;  // Associate node with commit
+        } else {
+          node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:YES alternateCommit:alternateCommit];
+          ++_numberOfDummyNodes;
+        }
+        [_nodes addObject:node];
+        [layer addNode:node];
+        [line addNode:node];
+
+        return node;
+      };
+
       // Iterate over nodes from previous layer
+      NSMutableArray* deferredParents = nil;  // Triplets of previous node, parent line and parent commit
+      NSUInteger previousIndex = 0;
       for (GINode* previousNode in previousLayer.nodes) {
-        GINode* (^nodeBlock)(GILine*, GCHistoryCommit*, GCHistoryCommit*) = ^(GILine* line, GCHistoryCommit* commit, GCHistoryCommit* alternateCommit) {
-          XLOG_DEBUG_CHECK(!MAP_COMMIT_TO_NODE(commit));
-
-          // Check if this commit is "ready" to be a node i.e. all its children have non-dummy nodes associated (but not on the current layer)
-          BOOL ready = YES;
-          for (GCHistoryCommit* child in commit.children) {
-            if (skipped && COMMIT_SKIPPED(child)) {
-              continue;
-            }
-            GINode* node = MAP_COMMIT_TO_NODE(child);
-            ready = node && (node.layer != layer);
-            if (!ready) {
-              break;
-            }
-          }
-
-          // Create new node (dummy if the commit is not ready)
-          GINode* node;
-          if (ready) {
-            node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:NO alternateCommit:nil];
-            MAP_COMMIT_TO_NODE(commit) = node;  // Associate node with commit
-          } else {
-            node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:YES alternateCommit:alternateCommit];
-            ++_numberOfDummyNodes;
-          }
-          [_nodes addObject:node];
-          [layer addNode:node];
-          [line addNode:node];
-
-          return node;
-        };
-
         // If the previous node is a dummy one reprocess its commit
         GCHistoryCommit* commit = previousNode.commit;
         GILine* line = previousNode.primaryLine;
@@ -458,6 +540,11 @@
               XLOG_DEBUG_CHECK(node.layer == layer);
               [parentLine addNode:node];
               [previousNode addParent:node];
+            } else if (index && (index == commit.parents.count - 1) && _IsReachedLater(parent, previousIndex, layer, previousLayer, _mapping, skipped, canHoldBackPointer)) {  // Connect the last merged parent once its node exists
+              if (!deferredParents) {
+                deferredParents = [NSMutableArray array];
+              }
+              [deferredParents addObjectsFromArray:@[ previousNode, parentLine, parent ]];
             } else {
               [previousNode addParent:nodeBlock(parentLine, parent, commit)];
             }
@@ -469,6 +556,20 @@
           if (commit.hasReferences) {
             [_nodesWithReferences addObject:previousNode];
           }
+        }
+        ++previousIndex;
+      }
+      for (NSUInteger i = 0; i < deferredParents.count; i += 3) {
+        GINode* previousNode = deferredParents[i];
+        GILine* parentLine = deferredParents[i + 1];
+        GCHistoryCommit* parent = deferredParents[i + 2];
+        GINode* node = MAP_COMMIT_TO_NODE(parent);
+        XLOG_DEBUG_CHECK(node && (node.layer == layer));
+        if (node) {
+          [parentLine addNode:node];
+          [previousNode addParent:node];
+        } else {
+          [previousNode addParent:nodeBlock(parentLine, parent, previousNode.commit)];
         }
       }
 
