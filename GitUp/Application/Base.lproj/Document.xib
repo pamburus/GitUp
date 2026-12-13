@@ -444,6 +444,13 @@
                                                         <action selector="toggleBranchLabels:" target="-1" id="s3N-LZ-gn3"/>
                                                     </connections>
                                                 </menuItem>
+                                                <menuItem isSeparatorItem="YES" id="Cl1-Sp-Lay"/>
+                                                <menuItem title="Compact Layout" id="Cl1-It-Lay">
+                                                    <modifierMask key="keyEquivalentModifierMask"/>
+                                                    <connections>
+                                                        <action selector="toggleCompactLayout:" target="-1" id="Cl1-Ac-Lay"/>
+                                                    </connections>
+                                                </menuItem>
                                             </items>
                                         </menu>
                                     </popUpButtonCell>

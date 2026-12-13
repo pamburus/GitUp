@@ -36,6 +36,7 @@
 @property(nonatomic, readonly) GCHistoryCommit* selectedCommit;  // Nil if no commit is selected
 @property(nonatomic, strong) GCHistory* previewHistory;
 @property(nonatomic) BOOL forceShowAllTips;
+@property(nonatomic) BOOL usesCompactLayout;  // Uses kGIGraphOption_CompactLayout - Saved in the repository user info - YES by default
 @property(nonatomic, copy) NSSet<NSString*>* branchesOfInterest;  // Full names of the branches and names of the branch groups to restrict the map to (HEAD is always shown) - Saved in the repository user info - Nil (the default) shows all branches - The map is not restricted either if all the branches that can be shown are included
 - (NSString*)branchGroupForBranch:(GCBranch*)branch;  // "refs/heads/" or "refs/remotes/<remote>/" - A group of interest includes all its branches, even the ones created later
 - (BOOL)canShowBranch:(GCBranch*)branch;  // Returns NO if the tip of this GCHistoryLocalBranch or GCHistoryRemoteBranch of the repository history is hidden by the current options
@@ -49,6 +50,7 @@
 - (IBAction)toggleTagTips:(id)sender;
 - (IBAction)toggleRemoteBranchTips:(id)sender;
 - (IBAction)toggleStaleBranchTips:(id)sender;
+- (IBAction)toggleCompactLayout:(id)sender;
 
 - (IBAction)fetchAllRemoteBranches:(id)sender;
 - (IBAction)fetchAllRemoteTags:(id)sender;

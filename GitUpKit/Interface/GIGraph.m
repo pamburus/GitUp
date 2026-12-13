@@ -136,20 +136,36 @@ static BOOL _IsPlacedOrReady(GCHistoryCommit* commit, GILayer* layer, GINode* __
   return YES;
 }
 
+#define kHoldBackMaxDistance 3
+
+// Returns YES if the line waiting for "commit" in the previous layer, as the commit of a dummy node or as a parent, is at most kHoldBackMaxDistance nodes
+// away from the node at "index": holding back a merge only helps if the merged branch runs right next to it, otherwise its merge lines would get long
+static BOOL _IsWaitingNear(GCHistoryCommit* commit, GILayer* previousLayer, NSUInteger index) {
+  NSArray* previousNodes = previousLayer.nodes;
+  NSUInteger count = previousNodes.count;
+  for (NSUInteger i = (index > kHoldBackMaxDistance ? index - kHoldBackMaxDistance : 0), end = MIN(index + kHoldBackMaxDistance + 1, count); i < end; ++i) {
+    GINode* node = previousNodes[i];
+    if (node.dummy ? (node.commit == commit) : [node.commit.parents containsObject:commit]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 // Returns YES if placing the merge commit "commit" in "layer" would leave one of its merged parents waiting for another of its children,
 // for instance when repeatedly merging a branch whose own history is still being laid out further up: each merge line would then run
 // in parallel to that branch until it catches up, building a staircase. Holding the merge back keeps it right above the merged commit.
 // Merged parents which are merges themselves are checked one level deeper, so that a merge of such a merge is held back too.
-static BOOL _ShouldHoldBackMerge(GCHistoryCommit* commit, GILayer* layer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, BOOL nested) {
+static BOOL _ShouldHoldBackMerge(GCHistoryCommit* commit, GILayer* layer, GILayer* previousLayer, NSUInteger index, GINode* __unsafe_unretained* _mapping, BOOL* skipped, BOOL nested) {
   NSArray* parents = commit.parents;
   for (NSUInteger i = 1, count = parents.count; i < count; ++i) {
     GCHistoryCommit* parent = parents[i];
     for (GCHistoryCommit* child in parent.children) {
-      if ((child != commit) && !(skipped && COMMIT_SKIPPED(child)) && !_IsPlacedOrReady(child, layer, _mapping, skipped)) {
+      if ((child != commit) && !(skipped && COMMIT_SKIPPED(child)) && !_IsPlacedOrReady(child, layer, _mapping, skipped) && _IsWaitingNear(child, previousLayer, index)) {
         return YES;
       }
     }
-    if (nested && _ShouldHoldBackMerge(parent, layer, _mapping, skipped, NO)) {
+    if (nested && _ShouldHoldBackMerge(parent, layer, previousLayer, index, _mapping, skipped, NO)) {
       return YES;
     }
   }
@@ -159,38 +175,24 @@ static BOOL _ShouldHoldBackMerge(GCHistoryCommit* commit, GILayer* layer, GINode
 // Returns YES if the ready commit "commit" is a merge to hold back in "layer" (see _ShouldHoldBackMerge()). This is only possible if another commit
 // can be placed in this layer, otherwise the graph would not progress: as merges are comparatively rare, this is checked lazily once per layer
 // and cached in "canHoldBack" (-1 when unknown).
-static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, GILayer* layer, GILayer* previousLayer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, int* canHoldBack) {
-  if ((commit.parents.count < 2) || !_ShouldHoldBackMerge(commit, layer, _mapping, skipped, YES)) {
+static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer* layer, GILayer* previousLayer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, int* canHoldBack) {
+  if ((commit.parents.count < 2) || !_ShouldHoldBackMerge(commit, layer, previousLayer, index, _mapping, skipped, YES)) {
     return NO;
   }
   if (*canHoldBack < 0) {
     *canHoldBack = 0;
+    NSUInteger candidateIndex = 0;
     for (GINode* previousNode in previousLayer.nodes) {
       for (GCHistoryCommit* candidate in (previousNode.dummy ? @[ previousNode.commit ] : previousNode.commit.parents)) {
-        if (_IsPlacedOrReady(candidate, layer, _mapping, skipped) && ((candidate.parents.count < 2) || !_ShouldHoldBackMerge(candidate, layer, _mapping, skipped, YES))) {
+        if (_IsPlacedOrReady(candidate, layer, _mapping, skipped) && ((candidate.parents.count < 2) || !_ShouldHoldBackMerge(candidate, layer, previousLayer, candidateIndex, _mapping, skipped, YES))) {
           *canHoldBack = 1;
           return YES;
         }
       }
+      ++candidateIndex;
     }
   }
   return *canHoldBack;
-}
-
-// Returns YES if "commit" will get a non-dummy node in "layer" when reached from a node after "index" in the previous layer, as its first parent
-// or as the commit of a dummy node: leaving the commit to that line lets it continue straight, instead of ending at a merge line coming from the side
-static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* layer, GILayer* previousLayer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, int* canHoldBack) {
-  if (!_IsPlacedOrReady(commit, layer, _mapping, skipped) || _IsMergeHeldBack(commit, layer, previousLayer, _mapping, skipped, canHoldBack)) {
-    return NO;
-  }
-  NSArray* previousNodes = previousLayer.nodes;
-  for (NSUInteger i = index + 1, count = previousNodes.count; i < count; ++i) {
-    GINode* node = previousNodes[i];
-    if (node.dummy ? (node.commit == commit) : (node.commit.parents.firstObject == commit)) {
-      return YES;
-    }
-  }
-  return NO;
 }
 
 - (void)_generateGraph {
@@ -458,6 +460,7 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
   [_layers addObject:layer];
 
   // Add next layers following commit parent hierarchy
+  BOOL compact = (_options & kGIGraphOption_CompactLayout) != 0;
   GILayer* previousLayer = layer;
   while (1) {
     @autoreleasepool {
@@ -466,6 +469,7 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
 
       int canHoldBack = -1;  // Unknown until a merge commit needs to be held back in this layer
       int* canHoldBackPointer = &canHoldBack;
+      __block NSUInteger previousIndex = 0;  // Index of the node of the previous layer being processed
 
       GINode* (^nodeBlock)(GILine*, GCHistoryCommit*, GCHistoryCommit*) = ^(GILine* line, GCHistoryCommit* commit, GCHistoryCommit* alternateCommit) {
         XLOG_DEBUG_CHECK(!MAP_COMMIT_TO_NODE(commit));
@@ -482,7 +486,7 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
             break;
           }
         }
-        if (ready && _IsMergeHeldBack(commit, layer, previousLayer, _mapping, skipped, canHoldBackPointer)) {
+        if (ready && compact && _IsMergeHeldBack(commit, previousIndex, layer, previousLayer, _mapping, skipped, canHoldBackPointer)) {
           ready = NO;
         }
 
@@ -503,8 +507,6 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
       };
 
       // Iterate over nodes from previous layer
-      NSMutableArray* deferredParents = nil;  // Triplets of previous node, parent line and parent commit
-      NSUInteger previousIndex = 0;
       for (GINode* previousNode in previousLayer.nodes) {
         // If the previous node is a dummy one reprocess its commit
         GCHistoryCommit* commit = previousNode.commit;
@@ -540,11 +542,6 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
               XLOG_DEBUG_CHECK(node.layer == layer);
               [parentLine addNode:node];
               [previousNode addParent:node];
-            } else if (index && (index == commit.parents.count - 1) && _IsReachedLater(parent, previousIndex, layer, previousLayer, _mapping, skipped, canHoldBackPointer)) {  // Connect the last merged parent once its node exists
-              if (!deferredParents) {
-                deferredParents = [NSMutableArray array];
-              }
-              [deferredParents addObjectsFromArray:@[ previousNode, parentLine, parent ]];
             } else {
               [previousNode addParent:nodeBlock(parentLine, parent, commit)];
             }
@@ -558,19 +555,6 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
           }
         }
         ++previousIndex;
-      }
-      for (NSUInteger i = 0; i < deferredParents.count; i += 3) {
-        GINode* previousNode = deferredParents[i];
-        GILine* parentLine = deferredParents[i + 1];
-        GCHistoryCommit* parent = deferredParents[i + 2];
-        GINode* node = MAP_COMMIT_TO_NODE(parent);
-        XLOG_DEBUG_CHECK(node && (node.layer == layer));
-        if (node) {
-          [parentLine addNode:node];
-          [previousNode addParent:node];
-        } else {
-          [previousNode addParent:nodeBlock(parentLine, parent, previousNode.commit)];
-        }
       }
 
       // If new layer is empty, we're done
@@ -605,12 +589,17 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
 
 #define kStepLookAhead 12
 
-// Branch main lines keep a gap from the main line of the previous branch but not from the temporary lines in between
-static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMainX) {
-  return mainLine ? MAX(lastX + 1, lastMainX + 2) : lastX + 1;
+// Branch main lines keep a gap from the previous node, or with the compact layout from the main line of the previous branch but not from the temporary lines in between
+static inline CGFloat _MinimumNodeX(BOOL compact, BOOL mainLine, CGFloat lastX, CGFloat lastMainX) {
+  if (!mainLine) {
+    return lastX + 1;
+  }
+  return compact ? MAX(lastX + 1, lastMainX + 2) : lastX + 3;
 }
 
 - (void)_computeNodePositions {
+  BOOL compact = (_options & kGIGraphOption_CompactLayout) != 0;
+
   // Keep the state of each line in a C array indexed by the temporary position of the line, which is much faster than going through the line or branch objects for each node
   typedef struct {
     CGFloat x;
@@ -619,6 +608,7 @@ static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMa
     uint8_t filled;
     uint16_t commitDistance;  // Distance to the closest commit below or 0 if none
     BOOL mainLine;
+    BOOL hasCommit;  // Whether the line has shown one of its commits yet
   } LineState;
   NSUInteger lineCount = 0;
   for (GILine* line in _lines) {
@@ -635,14 +625,14 @@ static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMa
   // Set each node position to the largest smallest position the next nodes on its line can have in their layers, so a line only steps left if it can stay there for a while,
   // or to an infinite position if the line has no commits in this layer or the next ones, so lines that only connect distant commits stay straight
   // This is done by going up the layers as going along the lines would be slow because their nodes are spread in memory
-  for (GILayer* layer in self.layers.reverseObjectEnumerator) {
+  for (GILayer* layer in (compact ? self.layers.reverseObjectEnumerator : nil)) {
     CGFloat lastX = 0.0;
     CGFloat lastMainX = 0.0;
     NSUInteger index = 0;
     for (GINode* node in layer.nodes) {
       LineState* state = &states[(NSUInteger)node.primaryLine.x];
       if (index) {
-        lastX = _MinimumNodeX(state->mainLine, lastX, lastMainX);
+        lastX = _MinimumNodeX(compact, state->mainLine, lastX, lastMainX);
         if (state->mainLine) {
           lastMainX = lastX;
         }
@@ -679,18 +669,22 @@ static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMa
     for (GINode* node in layer.nodes) {
       if (index) {
         LineState* state = &states[(NSUInteger)node.primaryLine.x];
-        CGFloat minX = _MinimumNodeX(state->mainLine, lastX, lastMainX);
+        CGFloat minX = _MinimumNodeX(compact, state->mainLine, lastX, lastMainX);
         CGFloat x = state->x;
         if (x <= minX) {
           x = minX;
-        } else {
-          // Step a pushed line back left by one column (a 45 degree segment) once there is room, unless the next layers would push it right again
-          if (node.x <= x - 1) {
+        } else if (compact) {
+          // Step a pushed line back left by one column (a 45 degree segment) once there is room, unless the next layers would push it right again,
+          // but not before the first commit of the line, so virtual tips and lines joining distant commits keep their straight vertical and horizontal parts
+          if (state->hasCommit && (node.x <= x - 1)) {
             x -= 1;
           }
         }
         node.x = x;
         state->x = x;
+        if (!node.dummy) {
+          state->hasCommit = YES;
+        }
         maxX = MAX(x, maxX);
         lastX = x;
         if (state->mainLine) {

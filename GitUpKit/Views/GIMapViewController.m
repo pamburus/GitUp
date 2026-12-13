@@ -33,6 +33,7 @@
 #define kPersistentViewStateKey_ShowTagTips kPersistentViewStateKeyNamespace @"ShowTagTips"
 #define kPersistentViewStateKey_ShowRemoteBranchTips kPersistentViewStateKeyNamespace @"ShowRemoteBranchTips"
 #define kPersistentViewStateKey_ShowStaleBranchTips kPersistentViewStateKeyNamespace @"ShowStaleBranchTips"
+#define kPersistentViewStateKey_DisableCompactLayout kPersistentViewStateKeyNamespace @"DisableCompactLayout"
 
 #define kPersistentViewStateKey_BranchesOfInterest kPersistentViewStateKeyNamespace @"BranchesOfInterest"
 
@@ -72,6 +73,7 @@
   BOOL _hidesTagTips;
   BOOL _hidesRemoteBranchTips;
   BOOL _hidesStaleBranchTips;
+  BOOL _usesCompactLayout;
   BOOL _updatePending;
 }
 
@@ -81,6 +83,7 @@
     _hidesTagTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowTagTips] boolValue];
     _hidesRemoteBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowRemoteBranchTips] boolValue];
     _hidesStaleBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowStaleBranchTips] boolValue];
+    _usesCompactLayout = ![[self.repository userInfoForKey:kPersistentViewStateKey_DisableCompactLayout] boolValue];
     NSArray* branches = [self.repository userInfoForKey:kPersistentViewStateKey_BranchesOfInterest];
     _branchesOfInterest = [branches isKindOfClass:[NSArray class]] ? [NSSet setWithArray:branches] : nil;
   }
@@ -235,6 +238,9 @@
   if (_hidesRemoteBranchTips && !_forceShowAllTips) {
     options |= kGIGraphOption_SkipStandaloneRemoteBranchTips;
   }
+  if (_usesCompactLayout) {
+    options |= kGIGraphOption_CompactLayout;
+  }
   CFAbsoluteTime time = CFAbsoluteTimeGetCurrent();
   if (_previewHistory) {
     if (force || (_graphView.graph.history != _previewHistory)) {
@@ -312,6 +318,14 @@
   if (flag != _showsVirtualTips) {
     _showsVirtualTips = flag;
     [self.repository setUserInfo:@((BOOL)!_showsVirtualTips) forKey:kPersistentViewStateKey_HideVirtualTips];
+    [self _reloadMap:YES];
+  }
+}
+
+- (void)setUsesCompactLayout:(BOOL)flag {
+  if (flag != _usesCompactLayout) {
+    _usesCompactLayout = flag;
+    [self.repository setUserInfo:@((BOOL)!_usesCompactLayout) forKey:kPersistentViewStateKey_DisableCompactLayout];
     [self _reloadMap:YES];
   }
 }
@@ -727,6 +741,11 @@
     return !_forceShowAllTips;
   }
 
+  if (item.action == @selector(toggleCompactLayout:)) {
+    [(NSMenuItem*)item setState:(_usesCompactLayout ? NSControlStateValueOn : NSControlStateValueOff)];
+    return YES;
+  }
+
   if (item.action == @selector(toggleTagLabels:)) {
     [(NSMenuItem*)item setState:(_graphView.showsTagLabels ? NSControlStateValueOn : NSControlStateValueOff)];
     return YES;
@@ -838,6 +857,10 @@
 
 - (IBAction)toggleVirtualTips:(id)sender {
   self.showsVirtualTips = !_showsVirtualTips;
+}
+
+- (IBAction)toggleCompactLayout:(id)sender {
+  self.usesCompactLayout = !_usesCompactLayout;
 }
 
 - (IBAction)toggleTagTips:(id)sender {

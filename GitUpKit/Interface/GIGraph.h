@@ -23,14 +23,15 @@ typedef NS_OPTIONS(NSUInteger, GIGraphOptions) {
   kGIGraphOption_SkipStaleBranchTips = (1 << 1),
   kGIGraphOption_SkipStandaloneTagTips = (1 << 2),
   kGIGraphOption_SkipStandaloneRemoteBranchTips = (1 << 3),
-  kGIGraphOption_PreserveUpstreamRemoteBranchTips = (1 << 4)
+  kGIGraphOption_PreserveUpstreamRemoteBranchTips = (1 << 4),
+  kGIGraphOption_CompactLayout = (1 << 5)  // Holds back merge commits to keep merge lines short, lets lines move back left and keeps branches closer
 };
 
 #define kGIGraphStaleBranchInterval (60 * 24 * 3600)  // 60 days
 
 @interface GIGraph : NSObject
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options;  // The history sorting order is irrelevant as the graph is generated starting from the leaves
-- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options tipCommits:(NSArray<GCHistoryCommit*>*)tipCommits;  // If "tipCommits" is not nil, the graph only contains HEAD and these commits along with their ancestors, and only kGIGraphOption_ShowVirtualTips is taken into account
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options tipCommits:(NSArray<GCHistoryCommit*>*)tipCommits;  // If "tipCommits" is not nil, the graph only contains HEAD and these commits along with their ancestors, and only kGIGraphOption_ShowVirtualTips and kGIGraphOption_CompactLayout are taken into account
 @property(nonatomic, readonly) GCHistory* history;
 @property(nonatomic, readonly) GIGraphOptions options;
 @property(nonatomic, readonly) NSArray<GCHistoryCommit*>* tipCommits;
