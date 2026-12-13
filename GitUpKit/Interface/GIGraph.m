@@ -611,68 +611,63 @@ static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMa
 }
 
 - (void)_computeNodePositions {
-  // Looking up the main line of each branch once is much faster than calling -isBranchMainLine for each node
-  CFMutableSetRef mainLines = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
+  // Keep the state of each line in a C array indexed by the temporary position of the line, which is much faster than going through the line or branch objects for each node
+  typedef struct {
+    CGFloat x;
+    uint16_t minX[kStepLookAhead];  // Ring buffer
+    uint8_t position;
+    uint8_t filled;
+    uint16_t commitDistance;  // Distance to the closest commit below or 0 if none
+    BOOL mainLine;
+  } LineState;
+  NSUInteger lineCount = 0;
+  for (GILine* line in _lines) {
+    line.x = lineCount++;
+  }
+  LineState* states = calloc(lineCount, sizeof(LineState));
   for (GIBranch* branch in _branches) {
-    GILine* mainLine = branch.mainLine;
+    GILine* mainLine = branch.mainLine;  // Weak reference
     if (mainLine) {
-      CFSetAddValue(mainLines, (__bridge const void*)mainLine);
+      states[(NSUInteger)mainLine.x].mainLine = YES;
     }
   }
 
-  // Start with the smallest position each node can have in its layer
-  for (GILayer* layer in self.layers) {
+  // Set each node position to the largest smallest position the next nodes on its line can have in their layers, so a line only steps left if it can stay there for a while,
+  // or to an infinite position if the line has no commits in this layer or the next ones, so lines that only connect distant commits stay straight
+  // This is done by going up the layers as going along the lines would be slow because their nodes are spread in memory
+  for (GILayer* layer in self.layers.reverseObjectEnumerator) {
     CGFloat lastX = 0.0;
     CGFloat lastMainX = 0.0;
     NSUInteger index = 0;
     for (GINode* node in layer.nodes) {
+      LineState* state = &states[(NSUInteger)node.primaryLine.x];
       if (index) {
-        BOOL mainLine = CFSetContainsValue(mainLines, (__bridge const void*)node.primaryLine);
-        lastX = _MinimumNodeX(mainLine, lastX, lastMainX);
-        if (mainLine) {
+        lastX = _MinimumNodeX(state->mainLine, lastX, lastMainX);
+        if (state->mainLine) {
           lastMainX = lastX;
         }
       }
-      node.x = lastX;
+      BOOL dummy = node.dummy;
+      if (dummy && ((state->commitDistance == 0) || (state->commitDistance > kStepLookAhead))) {
+        node.x = CGFLOAT_MAX;
+      } else {
+        uint16_t x = 0;
+        for (NSUInteger k = 0; k < state->filled; ++k) {
+          x = MAX(x, state->minX[k]);
+        }
+        node.x = x;
+      }
+      state->minX[state->position] = (uint16_t)MIN(lastX, UINT16_MAX);
+      state->position = (state->position + 1) % kStepLookAhead;
+      state->filled = MIN(state->filled + 1, kStepLookAhead);
+      if (!dummy) {
+        state->commitDistance = 1;
+      } else if (state->commitDistance && (state->commitDistance < UINT16_MAX)) {
+        state->commitDistance += 1;
+      }
       ++index;
     }
   }
-
-  // Replace each node position with the largest smallest position of the next nodes on its line, so a line only steps left if it can stay there for a while,
-  // or with an infinite position if the line has no commits in this layer or the next ones, so lines that only connect distant commits stay straight
-  NSUInteger bufferSize = 0;
-  CGFloat* buffer = NULL;
-  BOOL* dummies = NULL;
-  for (GILine* line in _lines) {
-    NSArray* lineNodes = line.nodes;
-    NSUInteger lineCount = lineNodes.count;
-    if (lineCount > bufferSize) {
-      bufferSize = MAX(lineCount, 2 * bufferSize);
-      buffer = realloc(buffer, bufferSize * sizeof(CGFloat));
-      dummies = realloc(dummies, bufferSize * sizeof(BOOL));
-    }
-    NSUInteger j = 0;
-    for (GINode* node in lineNodes) {
-      buffer[j] = node.x;
-      dummies[j] = node.dummy || (j == lineCount - 1);  // The last node is on the parent line
-      ++j;
-    }
-    j = 0;
-    for (GINode* node in lineNodes) {
-      if (node.primaryLine == line) {
-        CGFloat x = 0.0;
-        BOOL dummy = dummies[j];
-        for (NSUInteger k = j + 1; (k < lineCount) && (k <= j + kStepLookAhead); ++k) {
-          x = MAX(x, buffer[k]);
-          dummy = dummy && dummies[k];
-        }
-        node.x = dummy ? CGFLOAT_MAX : x;
-      }
-      ++j;
-    }
-  }
-  free(dummies);
-  free(buffer);
 
   CGFloat maxX = 0.0;
   for (CFIndex i = 0, count = self.layers.count; i < count; ++i) {
@@ -683,10 +678,9 @@ static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMa
     NSUInteger index = 0;
     for (GINode* node in layer.nodes) {
       if (index) {
-        GILine* line = node.primaryLine;
-        BOOL mainLine = CFSetContainsValue(mainLines, (__bridge const void*)line);
-        CGFloat minX = _MinimumNodeX(mainLine, lastX, lastMainX);
-        CGFloat x = line.x;
+        LineState* state = &states[(NSUInteger)node.primaryLine.x];
+        CGFloat minX = _MinimumNodeX(state->mainLine, lastX, lastMainX);
+        CGFloat x = state->x;
         if (x <= minX) {
           x = minX;
         } else {
@@ -696,10 +690,10 @@ static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMa
           }
         }
         node.x = x;
-        line.x = x;
+        state->x = x;
         maxX = MAX(x, maxX);
         lastX = x;
-        if (mainLine) {
+        if (state->mainLine) {
           lastMainX = x;
         }
       } else {
@@ -710,7 +704,11 @@ static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMa
 
     layer.y = layer.index;
   }
-  CFRelease(mainLines);
+
+  for (GILine* line in _lines) {
+    line.x = states[(NSUInteger)line.x].x;
+  }
+  free(states);
   _size = CGSizeMake(maxX, self.layers.count - 1);
 }
 
