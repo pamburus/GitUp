@@ -198,13 +198,11 @@ static void* _showHiddenTipsInPlaceContext = &_showHiddenTipsInPlaceContext;
     } else if (branch.tipCommit) {
       [commits addObject:branch.tipCommit];
 
-      // Upstreams are shown along with local branches if remote branches cannot be chosen
-      if (_hidesRemoteBranchTips) {
-        GCBranch* upstream = branch.upstream;
-        GCHistoryCommit* upstreamTip = [(GCHistoryLocalBranch*)upstream tipCommit];
-        if (upstreamTip && (!_hidesStaleBranchTips || ![self _isStaleBranch:upstream inHistory:history])) {
-          [commits addObject:upstreamTip];
-        }
+      // Upstreams are always shown along with their local branches, as in the unrestricted map, so that showing remote branch tips never hides them
+      GCBranch* upstream = branch.upstream;
+      GCHistoryCommit* upstreamTip = [(GCHistoryLocalBranch*)upstream tipCommit];
+      if (upstreamTip && (!_hidesStaleBranchTips || ![self _isStaleBranch:upstream inHistory:history])) {
+        [commits addObject:upstreamTip];
       }
     }
   }
@@ -225,14 +223,19 @@ static void* _showHiddenTipsInPlaceContext = &_showHiddenTipsInPlaceContext;
 - (NSSet*)_hiddenBranchNamesInHistory:(GCHistory*)history {
   NSMutableSet* names = [[NSMutableSet alloc] init];
   GCBranch* headBranch = history.HEADBranch;
+  NSMutableSet* upstreamNames = [[NSMutableSet alloc] init];
   for (GCHistoryLocalBranch* branch in history.localBranches) {
-    if (![self _isBranchOfInterest:branch] && ![branch isEqualToBranch:headBranch]) {
-      [names addObject:branch.fullName];
+    if (![self _isBranchOfInterest:branch]) {
+      if (![branch isEqualToBranch:headBranch]) {
+        [names addObject:branch.fullName];
+      }
+    } else if (branch.upstream) {
+      [upstreamNames addObject:branch.upstream.fullName];
     }
   }
-  // Upstream names are drawn separately beneath their local branches
+  // Upstream names are drawn separately beneath their local branches, and the upstreams of the branches of interest are shown with them
   for (GCHistoryRemoteBranch* branch in history.remoteBranches) {
-    if (_hidesRemoteBranchTips || ![self _isBranchOfInterest:branch]) {
+    if (_hidesRemoteBranchTips || (![self _isBranchOfInterest:branch] && ![upstreamNames containsObject:branch.fullName])) {
       [names addObject:branch.fullName];
     }
   }
