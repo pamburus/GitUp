@@ -41,6 +41,9 @@
 #define kSubLineWidth 2
 #define kSecondParentLinkWidth 1
 #define kSubNodeDiameter 8
+#define kBranchRingRadius 6
+#define kThickBranchRingRadius 7
+#define kBranchRingWidth 1
 
 #define kEpsilon 0.001
 #define kLineCornerSize 6
@@ -89,6 +92,7 @@
 @end
 
 NSString* const GIGraphViewUserDefaultKey_ThinSecondParentLinks = @"GIGraphViewUserDefaultKey_ThinSecondParentLinks";
+NSString* const GIGraphViewUserDefaultKey_BranchRings = @"GIGraphViewUserDefaultKey_BranchRings";
 
 static CGSize _CompactBranchTitlesExtent(NSArray* branches, NSSet* hiddenBranchNames, NSUInteger generation);
 
@@ -99,6 +103,7 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
   NSDateFormatter* _dateFormatter;
   NSUInteger _titleLayoutGeneration;  // Incremented to invalidate cached branch title layouts
   BOOL _thinSecondParentLinks;
+  BOOL _branchRings;
 }
 
 #pragma mark Initialization
@@ -109,6 +114,13 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
   _dateFormatter.timeStyle = NSDateFormatterShortStyle;
   _thinSecondParentLinks = [[NSUserDefaults standardUserDefaults] boolForKey:GIGraphViewUserDefaultKey_ThinSecondParentLinks];
   [[NSUserDefaults standardUserDefaults] addObserver:self forKeyPath:GIGraphViewUserDefaultKey_ThinSecondParentLinks options:0 context:(void*)[GIGraphView class]];
+  _branchRings = [[NSUserDefaults standardUserDefaults] boolForKey:GIGraphViewUserDefaultKey_BranchRings];
+  [[NSUserDefaults standardUserDefaults] addObserver:self forKeyPath:GIGraphViewUserDefaultKey_BranchRings options:0 context:(void*)[GIGraphView class]];
+
+  // Track the mouse to show the names of the branches and tags of the hovered node as a tooltip
+  NSTrackingArea* area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:(NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect) owner:self userInfo:nil];
+  [self addTrackingArea:area];
+  [area release];
 
   self.graph = nil;
 }
@@ -117,8 +129,10 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
   if (context == (void*)[GIGraphView class]) {
     BOOL thin = [[NSUserDefaults standardUserDefaults] boolForKey:GIGraphViewUserDefaultKey_ThinSecondParentLinks];
-    if (thin != _thinSecondParentLinks) {
+    BOOL rings = [[NSUserDefaults standardUserDefaults] boolForKey:GIGraphViewUserDefaultKey_BranchRings];
+    if ((thin != _thinSecondParentLinks) || (rings != _branchRings)) {
       _thinSecondParentLinks = thin;
+      _branchRings = rings;
       [self setNeedsDisplay:YES];
     }
   } else {
@@ -141,6 +155,7 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 }
 
 - (void)dealloc {
+  [[NSUserDefaults standardUserDefaults] removeObserver:self forKeyPath:GIGraphViewUserDefaultKey_BranchRings context:(void*)[GIGraphView class]];
   [[NSUserDefaults standardUserDefaults] removeObserver:self forKeyPath:GIGraphViewUserDefaultKey_ThinSecondParentLinks context:(void*)[GIGraphView class]];
   [self _setSelectedNode:nil display:NO scroll:NO notify:NO];
 
@@ -345,6 +360,45 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 
 - (GINode*)findNodeAtPosition:(NSPoint)position {
   return [self _findNodeAtPosition:position closest:NO];
+}
+
+// Returns the names of the branches and tags of a node, one per line, or nil if there are none
+static NSString* _ReferenceNamesForNode(GINode* node) {
+  if (!node || node.dummy || !node.commit.hasReferences) {
+    return nil;
+  }
+  NSMutableArray* names = [NSMutableArray array];
+  GCHistoryCommit* commit = node.commit;
+  for (GCHistoryLocalBranch* branch in commit.localBranches) {
+    [names addObject:branch.name];
+  }
+  for (GCHistoryRemoteBranch* branch in commit.remoteBranches) {
+    [names addObject:branch.name];
+  }
+  for (GCHistoryTag* tag in commit.tags) {
+    [names addObject:tag.name];
+  }
+  return names.count ? [names componentsJoinedByString:@"\n"] : nil;
+}
+
+- (void)_updateToolTipForEvent:(NSEvent*)event {
+  NSString* toolTip = nil;
+  if (event) {
+    toolTip = _ReferenceNamesForNode([self findNodeAtPosition:[self convertPoint:event.locationInWindow fromView:nil]]);
+  }
+  if ((toolTip != self.toolTip) && ![toolTip isEqualToString:self.toolTip]) {
+    self.toolTip = toolTip;
+  }
+}
+
+- (void)mouseMoved:(NSEvent*)event {
+  [self _updateToolTipForEvent:event];
+  [super mouseMoved:event];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  [self _updateToolTipForEvent:nil];
+  [super mouseExited:event];
 }
 
 - (NSPoint)positionForNode:(GINode*)node {
@@ -647,7 +701,8 @@ static GINode* _FirstRealNode(GILine* line) {
 }
 
 // Nodes of thin lines are drawn like the ones of the lines which are not the main line of their branch
-static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thin) {
+// A ringed node has no line around it, so a plain node of a main line is filled with the line color instead of white
+static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thin, BOOL ringed) {
   BOOL onBranchMainLine = node.primaryLine.branchMainLine && !thin;
   NSUInteger childrenCount = node.commit.children.count;
   NSUInteger parentCount = node.commit.parents.count;
@@ -661,12 +716,36 @@ static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y, 
     CGContextSetStrokeColorWithColor(context, color);
     CGContextStrokeEllipseInRect(context, CGRectMake(x - diameter / 2, y - diameter / 2, diameter, diameter));
   } else if (onBranchMainLine) {
-    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+    if (ringed) {
+      CGContextSetFillColorWithColor(context, node.primaryLine.color.CGColor);
+    } else {
+      CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+    }
     CGContextFillEllipseInRect(context, CGRectMake(x - kMainLineNodeSmallDiameter / 2, y - kMainLineNodeSmallDiameter / 2, kMainLineNodeSmallDiameter, kMainLineNodeSmallDiameter));
   } else {
     CGContextSetFillColorWithColor(context, node.primaryLine.color.CGColor);
     CGContextFillEllipseInRect(context, CGRectMake(x - kSubNodeDiameter / 2, y - kSubNodeDiameter / 2, kSubNodeDiameter, kSubNodeDiameter));
   }
+}
+
+// Returns YES if the commit has local or remote branches, including the ones hidden from the labels
+static inline BOOL _HasBranches(GCHistoryCommit* commit) {
+  return commit.hasReferences && (commit.localBranches.count || commit.remoteBranches.count);
+}
+
+// Marks a node with branches with a hairline ring of the color of its line around it if enabled, whether branch labels are shown or not and whatever
+// branches they hide, so it only says that branches point there (hovering the node shows their names)
+// The ring of a node on a thick line is larger, so it stands out from the line as much as on a thin one
+static inline CGFloat _BranchRingRadius(BOOL thick) {
+  return thick ? kThickBranchRingRadius : kBranchRingRadius;
+}
+
+static void _DrawBranchRing(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thick) {
+  CGFloat radius = _BranchRingRadius(thick);
+  CGContextSetStrokeColorWithColor(context, node.primaryLine.color.CGColor);
+  CGContextSetLineWidth(context, kBranchRingWidth);
+  CGContextStrokeEllipseInRect(context, CGRectMake(x - radius, y - radius, 2 * radius, 2 * radius));
+  CGContextSetLineWidth(context, 1);  // Restore the width the other nodes are drawn with
 }
 
 static void _DrawTipNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y) {
@@ -1948,7 +2027,29 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   }
 #endif
 
-  // Draw all lines in the drawing area
+  // Draw all lines in the drawing area, leaving out the inside of the rings around nodes with branches so these nodes stand apart
+  CGContextSaveGState(context);
+  if (_branchRings) {
+    CGMutablePathRef clipPath = CGPathCreateMutable();
+    CGPathAddRect(clipPath, NULL, CGRectInset(dirtyRect, -kOverdrawMargin, -kOverdrawMargin));
+    BOOL tipsInPlace = (_graph.options & kGIGraphOption_ShowSkippedTipsInPlace) != 0;
+    [layers enumerateObjectsAtIndexes:indexes
+                              options:0
+                           usingBlock:^(GILayer* layer, NSUInteger index, BOOL* stop) {
+                             CGFloat y = CONVERT_Y(offset - layer.y);
+                             for (GINode* node in layer.nodes) {
+                               if (node.dummy || !_HasBranches(node.commit)) {
+                                 continue;
+                               }
+                               BOOL thin = tipsInPlace && (node.primaryLine.branch.tipNode.layer.index > 0);
+                               CGFloat radius = _BranchRingRadius(node.primaryLine.branchMainLine && !thin) - kBranchRingWidth / 2;
+                               CGPathAddEllipseInRect(clipPath, NULL, CGRectMake(CONVERT_X(node.x) - radius, y - radius, 2 * radius, 2 * radius));
+                             }
+                           }];
+    CGContextAddPath(context, clipPath);
+    CGContextEOClip(context);
+    CGPathRelease(clipPath);
+  }
   {
     if (@available(macOS 26, *)) {
       CGContextSetBlendMode(context, self.effectiveAppearance.matchesDarkAppearance ? kCGBlendModeLighten : kCGBlendModeMultiply);
@@ -1971,10 +2072,12 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
 
     CGContextSetBlendMode(context, kCGBlendModeNormal);
   }
+  CGContextRestoreGState(context);
 
   // Draw nodes
   CGContextSetLineWidth(context, 1);
   BOOL tipsInPlace = (_graph.options & kGIGraphOption_ShowSkippedTipsInPlace) != 0;
+  BOOL branchRings = _branchRings;
   [layers enumerateObjectsAtIndexes:indexes
                             options:0
                          usingBlock:^(GILayer* layer, NSUInteger index, BOOL* stop) {
@@ -1984,6 +2087,9 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
 
                              if (layer.index == 0) {
                                _DrawTipNode(node, context, x, y);
+                               if (branchRings && !node.dummy && _HasBranches(node.commit)) {  // A dummy tip has its commit further down, where it gets the ring
+                                 _DrawBranchRing(node, context, x, y, node.primaryLine.branchMainLine);
+                               }
                                continue;
                              }
 
@@ -2003,7 +2109,12 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
                              }
 
                              // The branches shown where they originate instead of at the top are drawn thin
-                             _DrawNode(node, context, x, y, tipsInPlace && (node.primaryLine.branch.tipNode.layer.index > 0));
+                             BOOL thin = tipsInPlace && (node.primaryLine.branch.tipNode.layer.index > 0);
+                             BOOL ringed = branchRings && _HasBranches(node.commit);
+                             _DrawNode(node, context, x, y, thin, ringed);
+                             if (ringed) {
+                               _DrawBranchRing(node, context, x, y, node.primaryLine.branchMainLine && !thin);
+                             }
                            }
                          }];
 

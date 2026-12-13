@@ -18,6 +18,7 @@
 @class GIGraphView, GILayer, GINode, GIGraph, GCHistoryCommit;
 
 extern NSString* const GIGraphViewUserDefaultKey_ThinSecondParentLinks;  // BOOL. Draws the links from merge commits to their second and later parents with thin lines.
+extern NSString* const GIGraphViewUserDefaultKey_BranchRings;  // BOOL. Marks the commits with branches with a thin ring around their nodes.
 
 @protocol GIGraphViewDelegate <NSObject>
 - (void)graphViewDidChangeSelection:(GIGraphView*)graphView;
