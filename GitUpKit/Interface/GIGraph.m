@@ -884,6 +884,21 @@ static CGFloat _CompactTipGap(GINode* node) {
     } while ((line.parentLine.color == color) || (line.childLine.color == color));
     line.color = color;
   }
+
+  // A virtual tip that joins another line at its commit takes the color of that line, so the tip reads as part of it
+  for (CFIndex i = 0, count = self.lines.count; i < count; ++i) {
+    GILine* line = self.lines[i];
+    if (!line.virtual) {
+      continue;
+    }
+    GILine* joinedLine = line.parentLine;
+    for (NSUInteger depth = 0; joinedLine.virtual && joinedLine.parentLine && (depth < 16); ++depth) {
+      joinedLine = joinedLine.parentLine;
+    }
+    if (joinedLine) {
+      line.color = joinedLine.color;
+    }
+  }
 #endif
 
   colors = nil;
