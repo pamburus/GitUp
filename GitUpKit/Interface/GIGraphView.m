@@ -61,6 +61,9 @@
 
 #define kLabelOffsetX 18
 #define kLabelOffsetY 10
+#define kLabelSpacing 4  // Minimum distance between two labels
+#define kLabelMaxShiftX (kNodeLabelMaxWidth + 10)  // How far a label can be moved to the right of its default position before trying higher rows
+#define kLabelMaxShiftRows 2  // How many rows a label can be moved up
 
 #define kSelectedOffsetX 28
 #define kSelectedCornerRadius 5.0
@@ -84,7 +87,6 @@
 #define CONVERT_Y(y) (kSpacingY + (y) * kSpacingY)
 #define SQUARE(x) ((x) * (x))
 #define SELECTED_NODE_BOUNDS(x, y) NSMakeRect(x - kSpacingX / 2, y - (kSelectedLabelMaxHeight / 2) - kSelectedBorderWidth, kSelectedLabelMaxWidth + kSpacingX / 2 + 40, kSelectedLabelMaxHeight + (kSelectedBorderWidth * 2))
-#define NODE_LABEL_BOUNDS(x, y) NSMakeRect(x - kSpacingX / 2, y - kSpacingY / 2, kNodeLabelMaxWidth + kSpacingX / 2 + 30, kNodeLabelMaxHeight + kSpacingY / 2)
 #define HEAD_BOUNDS(x, y) NSMakeRect(x - 20, y - 10, 40, 20)
 
 @interface GIGraphView (Private)
@@ -92,12 +94,23 @@
 - (void)_scrollToBottom;
 - (void)_scrollToLeft;
 - (void)_scrollToRight;
+- (void)_setNeedsDisplayForLabelOfNode:(GINode*)node;
 @end
 
 NSString* const GIGraphViewUserDefaultKey_ThinSecondParentLinks = @"GIGraphViewUserDefaultKey_ThinSecondParentLinks";
 NSString* const GIGraphViewUserDefaultKey_BranchRings = @"GIGraphViewUserDefaultKey_BranchRings";
 
 static CGSize _CompactBranchTitlesExtent(NSArray* branches, NSSet* hiddenBranchNames, NSUInteger generation);
+
+// Where the label of a node is drawn, which can be away from its default position to avoid overlapping other labels
+typedef struct {
+  GINode* node;  // Not retained as the graph retains its nodes
+  CGFloat x;
+  CGFloat y;
+  CGRect rect;  // Label at its default position, relative to the node
+  CGPoint shift;  // Offset of the label from its default position
+  CGRect bounds;  // Area covered by the node, the label and the line between them, in view coordinates
+} GILabelPlacement;
 
 static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
@@ -107,6 +120,9 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
   NSUInteger _titleLayoutGeneration;  // Incremented to invalidate cached branch title layouts
   BOOL _thinSecondParentLinks;
   BOOL _branchRings;
+  GILabelPlacement* _labelPlacements;  // Ordered from top to bottom then from left to right
+  NSUInteger _labelPlacementCount;
+  BOOL _labelPlacementsValid;
 }
 
 #pragma mark Initialization
@@ -165,6 +181,7 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
   [[NSNotificationCenter defaultCenter] removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
   [[NSNotificationCenter defaultCenter] removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
 
+  free(_labelPlacements);
   [_hiddenBranchNames release];
   [_graph release];
   [_dateFormatter release];
@@ -255,6 +272,7 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
     _selectedNode = nil;
     [_graph autorelease];
     _graph = [graph retain];
+    _labelPlacementsValid = NO;
 
     [self _updateView];
 
@@ -264,12 +282,14 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 
 - (void)setShowsTagLabels:(BOOL)flag {
   _showsTagLabels = flag;
+  _labelPlacementsValid = NO;
 
   [self setNeedsDisplay:YES];
 }
 
 - (void)setShowsBranchLabels:(BOOL)flag {
   _showsBranchLabels = flag;
+  _labelPlacementsValid = NO;
 
   [self setNeedsDisplay:YES];
 }
@@ -278,6 +298,7 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
   if (names != _hiddenBranchNames) {
     [_hiddenBranchNames release];
     _hiddenBranchNames = [names copy];
+    _labelPlacementsValid = NO;
 
     ++_titleLayoutGeneration;  // Hidden names are left out of titles when laid out
     [self setNeedsDisplay:YES];
@@ -438,17 +459,20 @@ static NSString* _ReferenceNamesForNode(GINode* node) {
   if (display && _lastSelectedNode) {
     NSPoint point = [self positionForNode:_lastSelectedNode];
     [self setNeedsDisplayInRect:SELECTED_NODE_BOUNDS(point.x, point.y)];
+    [self _setNeedsDisplayForLabelOfNode:_lastSelectedNode];
   }
   _lastSelectedNode = nil;
   if (node != _selectedNode) {
     if (display && _selectedNode) {
       NSPoint point = [self positionForNode:_selectedNode];
       [self setNeedsDisplayInRect:SELECTED_NODE_BOUNDS(point.x, point.y)];
+      [self _setNeedsDisplayForLabelOfNode:_selectedNode];  // The label is not drawn while selected and may be away from the node
     }
     _selectedNode = node;
     if (display && _selectedNode) {
       NSPoint point = [self positionForNode:_selectedNode];
       [self setNeedsDisplayInRect:SELECTED_NODE_BOUNDS(point.x, point.y)];
+      [self _setNeedsDisplayForLabelOfNode:_selectedNode];
     }
 #if __DEBUG_MAIN_LINE__ || __DEBUG_DESCENDANTS__ || __DEBUG_ANCESTORS__
     [self setNeedsDisplay:YES];
@@ -1620,7 +1644,8 @@ static CGSize _CompactBranchTitlesExtent(NSArray* branches, NSSet* hiddenBranchN
   return CGSizeMake(ceil(extent.width), ceil(extent.height));
 }
 
-static void _DrawNodeLabels(CGContextRef context, CGFloat x, CGFloat y, GINode* node, NSDictionary* tagAttributes, NSDictionary* branchAttributes, NSSet* hiddenBranchNames) {
+// Returns NULL if the node has no names to show
+static CFMutableAttributedStringRef _CreateNodeLabelString(GINode* node, NSDictionary* tagAttributes, NSDictionary* branchAttributes, NSSet* hiddenBranchNames, NSUInteger* separatorIndex) {
   GCHistoryCommit* commit = node.commit;
 
   // Generate text
@@ -1675,10 +1700,9 @@ static void _DrawNodeLabels(CGContextRef context, CGFloat x, CGFloat y, GINode* 
     }
   }
 
+  CFMutableAttributedStringRef string = NULL;
   if (label.length) {
-    // Prepare text
-
-    CFMutableAttributedStringRef string = CFAttributedStringCreateMutable(kCFAllocatorDefault, label.length);
+    string = CFAttributedStringCreateMutable(kCFAllocatorDefault, label.length);
     CFAttributedStringBeginEditing(string);
     CFAttributedStringReplaceString(string, CFRangeMake(0, 0), (CFStringRef)label);
     if (separator != NSNotFound) {
@@ -1688,11 +1712,55 @@ static void _DrawNodeLabels(CGContextRef context, CGFloat x, CGFloat y, GINode* 
       CFAttributedStringSetAttributes(string, CFRangeMake(0, label.length), (CFDictionaryRef)tagAttributes, true);
     }
     CFAttributedStringEndEditing(string);
+  }
+  [label release];
+  *separatorIndex = separator;
+  return string;
+}
+
+static CGSize _NodeLabelTextSize(CTFramesetterRef framesetter, CFAttributedStringRef string) {
+  CGSize size = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRangeMake(0, CFAttributedStringGetLength(string)), NULL, CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX), NULL);
+  XLOG_DEBUG_CHECK(size.height <= kNodeLabelMaxHeight);
+  return size;
+}
+
+// The label rectangle relative to the node for text of the given size at its default position
+static CGRect _NodeLabelRect(CGSize size) {
+  return CGRectInset(CGRectMake(kLabelOffsetX, kLabelOffsetY, MIN(ceil(size.width), kNodeLabelMaxWidth), ceil(size.height)), -3.5, -2.5);
+}
+
+// Returns NO if the node has no names to show
+static BOOL _GetNodeLabelRect(GINode* node, NSDictionary* tagAttributes, NSDictionary* branchAttributes, NSSet* hiddenBranchNames, CGRect* rect) {
+  NSUInteger separator;
+  CFMutableAttributedStringRef string = _CreateNodeLabelString(node, tagAttributes, branchAttributes, hiddenBranchNames, &separator);
+  if (string == NULL) {
+    return NO;
+  }
+  CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(string);
+  *rect = _NodeLabelRect(_NodeLabelTextSize(framesetter, string));
+  CFRelease(framesetter);
+  CFRelease(string);
+  return YES;
+}
+
+// Draws the line from the node to the corner of its label, before the labels so that they all cover the lines
+static void _DrawNodeLabelLine(CGContextRef context, CGFloat x, CGFloat y, CGRect labelRect) {
+  CGContextMoveToPoint(context, x, y);
+  CGContextAddLineToPoint(context, x + labelRect.origin.x + 1, y + labelRect.origin.y + 1);
+  CGContextStrokePath(context);
+  CGContextFillEllipseInRect(context, CGRectMake(x - 2, y - 2, 4, 4));
+}
+
+// "shift" moves the label away from its default position, the line from the node to the label getting longer
+static void _DrawNodeLabels(CGContextRef context, CGFloat x, CGFloat y, GINode* node, NSDictionary* tagAttributes, NSDictionary* branchAttributes, NSSet* hiddenBranchNames, CGPoint shift) {
+  NSUInteger separator;
+  CFMutableAttributedStringRef string = _CreateNodeLabelString(node, tagAttributes, branchAttributes, hiddenBranchNames, &separator);
+  if (string) {
+    // Prepare text
 
     CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(string);
-    CGSize size = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRangeMake(0, CFAttributedStringGetLength(string)), NULL, CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX), NULL);
-    XLOG_DEBUG_CHECK(size.height <= kNodeLabelMaxHeight);
-    CGRect textRect = CGRectMake(kLabelOffsetX, kLabelOffsetY, ceil(size.width), ceil(size.height));
+    CGSize size = _NodeLabelTextSize(framesetter, string);
+    CGRect textRect = CGRectMake(kLabelOffsetX + shift.x, kLabelOffsetY + shift.y, ceil(size.width), ceil(size.height));
     CGPathRef path = CGPathCreateWithRect(textRect, NULL);
     CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, CFAttributedStringGetLength(string)), path, NULL);
     CFAttributedStringRef tagCharacter = CFAttributedStringCreate(kCFAllocatorDefault, CFSTR("\u2026"), (CFDictionaryRef)tagAttributes);
@@ -1714,13 +1782,6 @@ static void _DrawNodeLabels(CGContextRef context, CGFloat x, CGFloat y, GINode* 
     CGContextSetStrokeColorWithColor(context, NSColor.secondaryLabelColor.CGColor);
     GICGContextAddRoundedRect(context, labelRect, 4.0);
     CGContextStrokePath(context);
-
-    CGContextMoveToPoint(context, 0, 0);
-    CGContextAddLineToPoint(context, labelRect.origin.x + 1, labelRect.origin.y + 1);
-    CGContextStrokePath(context);
-
-    CGContextSetFillColorWithColor(context, NSColor.secondaryLabelColor.CGColor);
-    CGContextFillEllipseInRect(context, CGRectMake(-2, -2, 4, 4));
 
     // Draw text
 
@@ -1756,9 +1817,6 @@ static void _DrawNodeLabels(CGContextRef context, CGFloat x, CGFloat y, GINode* 
     CFRelease(framesetter);
     CFRelease(string);
   }
-
-  // Clean up
-  [label release];
 }
 
 static void _DrawHead(CGContextRef context, CGFloat x, CGFloat y, BOOL isDetached, CGColorRef color, NSDictionary* attributes) {
@@ -1991,6 +2049,96 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   }
 }
 
+static int _CompareLabelPlacements(const void* a, const void* b) {
+  const GILabelPlacement* placement1 = a;
+  const GILabelPlacement* placement2 = b;
+  if (placement1->y != placement2->y) {
+    return placement1->y > placement2->y ? -1 : 1;  // Top first
+  }
+  if (placement1->x != placement2->x) {
+    return placement1->x < placement2->x ? -1 : 1;
+  }
+  return 0;
+}
+
+static inline CGRect _PlacedLabelRect(const GILabelPlacement* placement, CGPoint shift) {
+  return CGRectOffset(placement->rect, placement->x + shift.x, placement->y + shift.y);
+}
+
+// Labels are placed from top to bottom and from left to right, each one at the first position that does not overlap the labels already placed:
+// its default position, moved to the right past the labels in the way, then the same one or two rows higher,
+// and if none fits, as far to the right on its own row as needed
+- (void)_placeLabelsWithTagAttributes:(NSDictionary*)tagAttributes branchAttributes:(NSDictionary*)branchAttributes {
+  free(_labelPlacements);
+  _labelPlacements = NULL;
+  _labelPlacementCount = 0;
+  _labelPlacementsValid = YES;
+
+  NSArray* nodes = _graph.nodesWithReferences;
+  if (nodes.count == 0) {
+    return;
+  }
+  _labelPlacements = malloc(nodes.count * sizeof(GILabelPlacement));
+  CGFloat offset = _graph.size.height;
+  for (GINode* node in nodes) {
+    CGRect rect;
+    if ((node.layer.index > 0) && _GetNodeLabelRect(node, _showsTagLabels ? tagAttributes : nil, _showsBranchLabels ? branchAttributes : nil, _hiddenBranchNames, &rect)) {  // Nodes of the first layer have titles instead
+      GILabelPlacement* placement = &_labelPlacements[_labelPlacementCount++];
+      placement->node = node;
+      placement->x = CONVERT_X(node.x);
+      placement->y = CONVERT_Y(offset - node.layer.y);
+      placement->rect = rect;
+      placement->shift = CGPointZero;
+    }
+  }
+  qsort(_labelPlacements, _labelPlacementCount, sizeof(GILabelPlacement), _CompareLabelPlacements);
+
+  // A label placed for a node that is this much higher cannot reach down to the labels of the current node
+  CGFloat reach = kLabelOffsetY + kNodeLabelMaxHeight + kLabelMaxShiftRows * kSpacingY + kLabelSpacing + 10;
+  NSUInteger first = 0;
+  for (NSUInteger i = 0; i < _labelPlacementCount; ++i) {
+    GILabelPlacement* placement = &_labelPlacements[i];
+    while ((first < i) && (_labelPlacements[first].y - placement->y > reach)) {
+      ++first;
+    }
+    for (NSUInteger row = 0; row <= kLabelMaxShiftRows + 1; ++row) {
+      BOOL lastResort = (row > kLabelMaxShiftRows);  // Then the label goes as far to the right as needed on its own row
+      CGPoint shift = CGPointMake(0, lastResort ? 0 : row * kSpacingY);
+      BOOL placed = NO;
+      while (lastResort || (shift.x <= kLabelMaxShiftX)) {
+        CGRect rect = CGRectInset(_PlacedLabelRect(placement, shift), -kLabelSpacing, -kLabelSpacing);
+        CGFloat blockingMaxX = -1;
+        for (NSUInteger j = first; j < i; ++j) {
+          CGRect other = _PlacedLabelRect(&_labelPlacements[j], _labelPlacements[j].shift);
+          if (CGRectIntersectsRect(rect, other)) {
+            blockingMaxX = MAX(blockingMaxX, CGRectGetMaxX(other));
+          }
+        }
+        if (blockingMaxX < 0) {
+          placed = YES;
+          break;
+        }
+        shift.x = blockingMaxX + kLabelSpacing - (placement->x + CGRectGetMinX(placement->rect));
+      }
+      if (placed) {
+        placement->shift = shift;
+        break;
+      }
+    }
+    CGRect node = CGRectMake(placement->x - 3, placement->y - 3, 6, 6);
+    placement->bounds = NSUnionRect(node, CGRectInset(_PlacedLabelRect(placement, placement->shift), -2, -2));
+  }
+}
+
+- (void)_setNeedsDisplayForLabelOfNode:(GINode*)node {
+  for (NSUInteger i = 0; i < _labelPlacementCount; ++i) {
+    if (_labelPlacements[i].node == node) {
+      [self setNeedsDisplayInRect:_labelPlacements[i].bounds];
+      break;
+    }
+  }
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
   NSArray* layers = _graph.layers;
   NSUInteger layerCount = layers.count;
@@ -2205,22 +2353,32 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
 
   // Draw node labels
   if (_showsTagLabels || _showsBranchLabels) {
+    if (!_labelPlacementsValid) {
+      [self _placeLabelsWithTagAttributes:tagAttributes branchAttributes:branchAttributes];
+    }
     CGContextSetLineWidth(context, 1);
-    for (GINode* node in _graph.nodesWithReferences) {
-      if (node == _selectedNode) {
+    CGContextSetStrokeColorWithColor(context, NSColor.secondaryLabelColor.CGColor);
+    CGContextSetFillColorWithColor(context, NSColor.secondaryLabelColor.CGColor);
+    for (NSUInteger i = 0; i < _labelPlacementCount; ++i) {
+      GILabelPlacement* placement = &_labelPlacements[i];
+      if ((placement->node != _selectedNode) && NSIntersectsRect(placement->bounds, dirtyRect)) {
+        _DrawNodeLabelLine(context, placement->x, placement->y, CGRectOffset(placement->rect, placement->shift.x, placement->shift.y));
+      }
+    }
+    for (NSUInteger i = 0; i < _labelPlacementCount; ++i) {
+      GILabelPlacement* placement = &_labelPlacements[i];
+      if (placement->node == _selectedNode) {
         continue;
       }
-      CGFloat x = CONVERT_X(node.x);
-      CGFloat y = CONVERT_Y(offset - node.layer.y);
-      if (NSIntersectsRect(NODE_LABEL_BOUNDS(x, y), dirtyRect)) {
+      if (NSIntersectsRect(placement->bounds, dirtyRect)) {
 #if __DEBUG_BOXES__
         CGContextSetRGBFillColor(context, 1.0, 0.0, 0.0, 0.666);
-        CGContextFillRect(context, NODE_LABEL_BOUNDS(x, y));
+        CGContextFillRect(context, placement->bounds);
 #endif
-        _DrawNodeLabels(context, x, y, node,
-                        _showsTagLabels && (node.layer.index > 0) ? tagAttributes : nil,
-                        _showsBranchLabels && (node.layer.index > 0) ? branchAttributes : nil,
-                        _hiddenBranchNames);
+        _DrawNodeLabels(context, placement->x, placement->y, placement->node,
+                        _showsTagLabels ? tagAttributes : nil,
+                        _showsBranchLabels ? branchAttributes : nil,
+                        _hiddenBranchNames, placement->shift);
       }
     }
   }

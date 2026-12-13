@@ -927,14 +927,7 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
               ++index;
             }
           }
-          // Wait for the next layer if a commit next to the tip has references, as their labels would overlap, unless the graph would not progress
-          BOOL labelsOverlap = NO;
-          if (index != NSNotFound) {
-            GINode* left = (index > 0) ? nodes[index - 1] : nil;
-            GINode* right = (index < nodes.count) ? nodes[index] : nil;
-            labelsOverlap = (left && !left.dummy && left.commit.hasReferences) || (right && !right.dummy && right.commit.hasReferences);
-          }
-          if (((index != NSNotFound) && !labelsOverlap) || !placed) {
+          if ((index != NSNotFound) || !placed) {
             startPendingTip(layer, (index != NSNotFound) ? index : nodes.count);
           }
         }
