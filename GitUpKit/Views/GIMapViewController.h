@@ -20,6 +20,8 @@
 
 @class GIMapViewController, GIGraph, GINode, GCHistory, GCHistoryCommit, GCCommit, GCBranch;
 
+extern NSString* const GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace;  // Shows hidden branches where they originate instead of leaving them out (kGIGraphOption_ShowSkippedTipsInPlace)
+
 @protocol GIMapViewControllerDelegate <GCMergeConflictResolver>
 - (void)mapViewControllerDidReloadGraph:(GIMapViewController*)controller;
 - (void)mapViewControllerDidChangeSelection:(GIMapViewController*)controller;

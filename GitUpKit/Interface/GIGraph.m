@@ -174,20 +174,35 @@ static BOOL _ShouldHoldBackMerge(GCHistoryCommit* commit, GILayer* layer, GILaye
 
 // Returns YES if the ready commit "commit" is a merge to hold back in "layer" (see _ShouldHoldBackMerge()). This is only possible if another commit
 // can be placed in this layer, otherwise the graph would not progress: as merges are comparatively rare, this is checked lazily once per layer
-// and cached in "canHoldBack" (-1 when unknown).
-static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer* layer, GILayer* previousLayer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, int* canHoldBack) {
+// and cached in "canHoldBack" (-1 when unknown). A merge is decided once per layer, when the first node of the previous layer reaches it, and then
+// stays held back for the other nodes reaching it (see "heldBackMerges"), so a merge candidate is only evaluated at its first index here.
+static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer* layer, GILayer* previousLayer, GINode* __unsafe_unretained* _mapping, BOOL* skipped, NSSet* heldBackMerges, int* canHoldBack) {
   if ((commit.parents.count < 2) || !_ShouldHoldBackMerge(commit, layer, previousLayer, index, _mapping, skipped, YES)) {
     return NO;
   }
   if (*canHoldBack < 0) {
     *canHoldBack = 0;
     NSUInteger candidateIndex = 0;
+    NSMutableSet* rejectedMerges = nil;
     for (GINode* previousNode in previousLayer.nodes) {
       for (GCHistoryCommit* candidate in (previousNode.dummy ? @[ previousNode.commit ] : previousNode.commit.parents)) {
-        if (_IsPlacedOrReady(candidate, layer, _mapping, skipped) && ((candidate.parents.count < 2) || !_ShouldHoldBackMerge(candidate, layer, previousLayer, candidateIndex, _mapping, skipped, YES))) {
-          *canHoldBack = 1;
-          return YES;
+        if (!_IsPlacedOrReady(candidate, layer, _mapping, skipped)) {
+          continue;
         }
+        if ((candidate.parents.count >= 2) && !MAP_COMMIT_TO_NODE(candidate)) {
+          if ([heldBackMerges containsObject:candidate] || [rejectedMerges containsObject:candidate]) {
+            continue;
+          }
+          if (_ShouldHoldBackMerge(candidate, layer, previousLayer, candidateIndex, _mapping, skipped, YES)) {
+            if (!rejectedMerges) {
+              rejectedMerges = [[NSMutableSet alloc] init];
+            }
+            [rejectedMerges addObject:candidate];
+            continue;
+          }
+        }
+        *canHoldBack = 1;
+        return YES;
       }
       ++candidateIndex;
     }
@@ -413,48 +428,88 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
     tipsArray = [tipsArray sortedArrayUsingSelector:@selector(reverseTimeCompare:)];
   }
 
+  // If showing skipped tips in place, keep the skipped commits but defer them: the branches they form only start once the commit they originate from
+  // would be placed (see -_startDeferredLinesAboveCommit:...), and those which never lead to a placed commit start once all other commits are placed
+  BOOL* deferred = NULL;
+  BOOL* started = NULL;
+  if (skipped && (_options & kGIGraphOption_ShowSkippedTipsInPlace)) {
+    deferred = skipped;
+    skipped = NULL;
+    started = calloc(_history.nextAutoIncrementID, sizeof(BOOL));
+  }
+
+  // Adds a tip to a layer as the first node of the main line of a new branch
+  void (^addTip)(GCHistoryCommit*, GILayer*) = ^(GCHistoryCommit* commit, GILayer* layer) {
+    // Create new branch
+    GIBranch* branch = [[GIBranch alloc] init];
+    [_branches addObject:branch];
+
+    // Create new line
+    GILine* line = [[GILine alloc] initWithBranch:branch];
+    [_lines addObject:line];
+    branch.mainLine = line;
+    [layer addLine:line];
+
+    // Create new node
+    GINode* node;
+    BOOL ready = YES;
+    if (!commit.leaf) {
+      // If skipping commits, a tip is ready only if all its children are skipped
+      if (skipped) {
+        for (GCHistoryCommit* child in commit.children) {
+          if (!COMMIT_SKIPPED(child)) {
+            ready = NO;
+            break;
+          }
+        }
+      }
+      // Otherwise any non-leaf tip commit must be dummy
+      else {
+        ready = NO;
+      }
+    }
+    if (ready) {
+      node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:NO alternateCommit:nil];
+      MAP_COMMIT_TO_NODE(commit) = node;  // Associate node with commit
+    } else {
+      node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:YES alternateCommit:nil];
+      ++_numberOfDummyNodes;
+    }
+    [_nodes addObject:node];
+    [layer addNode:node];
+    [line addNode:node];
+  };
+
+  // Starts the deferred branches leading to "commit" by adding their tips to the layer (in descending chronological order), unless already started
+  void (^startDeferredBranches)(GCHistoryCommit*, GILayer*) = ^(GCHistoryCommit* commit, GILayer* layer) {
+    NSMutableArray* leaves = [NSMutableArray array];
+    GC_POINTER_LIST_ALLOCATE(stack, 32);
+    started[commit.autoIncrementID] = YES;
+    GC_POINTER_LIST_APPEND(stack, (__bridge void*)(commit));
+    while (GC_POINTER_LIST_COUNT(stack)) {
+      GCHistoryCommit* descendant = (__bridge GCHistoryCommit*)GC_POINTER_LIST_POP(stack);
+      if (descendant.leaf) {
+        [leaves addObject:descendant];
+      }
+      for (GCHistoryCommit* child in descendant.children) {
+        if (!started[child.autoIncrementID]) {  // Children of deferred commits are deferred too
+          started[child.autoIncrementID] = YES;
+          GC_POINTER_LIST_APPEND(stack, (__bridge void*)(child));
+        }
+      }
+    }
+    GC_POINTER_LIST_FREE(stack);
+    [leaves sortUsingSelector:@selector(reverseTimeCompare:)];
+    for (GCHistoryCommit* leaf in leaves) {
+      addTip(leaf, layer);
+    }
+  };
+
   // Create initial layer made of tips
   GILayer* layer = [[GILayer alloc] initWithIndex:self.layers.count];
   @autoreleasepool {
     for (GCHistoryCommit* commit in tipsArray) {
-      // Create new branch
-      GIBranch* branch = [[GIBranch alloc] init];
-      [_branches addObject:branch];
-
-      // Create new line
-      GILine* line = [[GILine alloc] initWithBranch:branch];
-      [_lines addObject:line];
-      branch.mainLine = line;
-      [layer addLine:line];
-
-      // Create new node
-      GINode* node;
-      BOOL ready = YES;
-      if (!commit.leaf) {
-        // If skipping commits, a tip is ready only if all its children are skipped
-        if (skipped) {
-          for (GCHistoryCommit* child in commit.children) {
-            if (!COMMIT_SKIPPED(child)) {
-              ready = NO;
-              break;
-            }
-          }
-        }
-        // Otherwise any non-leaf tip commit must be dummy
-        else {
-          ready = NO;
-        }
-      }
-      if (ready) {
-        node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:NO alternateCommit:nil];
-        MAP_COMMIT_TO_NODE(commit) = node;  // Associate node with commit
-      } else {
-        node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:YES alternateCommit:nil];
-        ++_numberOfDummyNodes;
-      }
-      [_nodes addObject:node];
-      [layer addNode:node];
-      [line addNode:node];
+      addTip(commit, layer);
     }
   }
   [_layers addObject:layer];
@@ -470,6 +525,7 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
       int canHoldBack = -1;  // Unknown until a merge commit needs to be held back in this layer
       int* canHoldBackPointer = &canHoldBack;
       __block NSUInteger previousIndex = 0;  // Index of the node of the previous layer being processed
+      __block NSMutableSet* heldBackMerges = nil;  // Merge commits held back in this layer, so that all the lines reaching them agree as it depends on their position
 
       GINode* (^nodeBlock)(GILine*, GCHistoryCommit*, GCHistoryCommit*) = ^(GILine* line, GCHistoryCommit* commit, GCHistoryCommit* alternateCommit) {
         XLOG_DEBUG_CHECK(!MAP_COMMIT_TO_NODE(commit));
@@ -486,8 +542,12 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
             break;
           }
         }
-        if (ready && compact && _IsMergeHeldBack(commit, previousIndex, layer, previousLayer, _mapping, skipped, canHoldBackPointer)) {
+        if (ready && compact && ([heldBackMerges containsObject:commit] || _IsMergeHeldBack(commit, previousIndex, layer, previousLayer, _mapping, skipped, heldBackMerges, canHoldBackPointer))) {
           ready = NO;
+          if (!heldBackMerges) {
+            heldBackMerges = [[NSMutableSet alloc] init];
+          }
+          [heldBackMerges addObject:commit];
         }
 
         // Create new node (dummy if the commit is not ready)
@@ -502,6 +562,15 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
         [_nodes addObject:node];
         [layer addNode:node];
         [line addNode:node];
+
+        // If the commit waits for deferred children, start their branches right next to it
+        if (!ready && deferred) {
+          for (GCHistoryCommit* child in commit.children) {
+            if (deferred[child.autoIncrementID] && !started[child.autoIncrementID]) {
+              startDeferredBranches(child, layer);
+            }
+          }
+        }
 
         return node;
       };
@@ -557,7 +626,14 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
         ++previousIndex;
       }
 
-      // If new layer is empty, we're done
+      // If new layer is empty, start the deferred branches which never led to a placed commit if any, otherwise we're done
+      if ((layer.nodes.count == 0) && deferred) {
+        for (GCHistoryCommit* leaf in _history.leafCommits) {
+          if (deferred[leaf.autoIncrementID] && !started[leaf.autoIncrementID]) {
+            startDeferredBranches(leaf, layer);
+          }
+        }
+      }
       if (layer.nodes.count == 0) {
         break;
       }
@@ -582,6 +658,10 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
 
   if (skipped) {
     free(skipped);
+  }
+  if (deferred) {
+    free(deferred);
+    free(started);
   }
   GC_POINTER_LIST_FREE(newSkipList);
   GC_POINTER_LIST_FREE(skipList);

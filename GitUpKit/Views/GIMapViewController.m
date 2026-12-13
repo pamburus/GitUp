@@ -77,8 +77,13 @@
   BOOL _updatePending;
 }
 
+NSString* const GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace = @"GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace";
+
+static void* _showHiddenTipsInPlaceContext = &_showHiddenTipsInPlaceContext;
+
 - (instancetype)initWithRepository:(GCLiveRepository*)repository {
   if ((self = [super initWithRepository:repository])) {
+    [[NSUserDefaults standardUserDefaults] addObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace options:0 context:_showHiddenTipsInPlaceContext];
     _showsVirtualTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_HideVirtualTips] boolValue];
     _hidesTagTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowTagTips] boolValue];
     _hidesRemoteBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowRemoteBranchTips] boolValue];
@@ -88,6 +93,22 @@
     _branchesOfInterest = [branches isKindOfClass:[NSArray class]] ? [NSSet setWithArray:branches] : nil;
   }
   return self;
+}
+
+- (void)dealloc {
+  [[NSUserDefaults standardUserDefaults] removeObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace context:_showHiddenTipsInPlaceContext];
+}
+
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
+  if (context == _showHiddenTipsInPlaceContext) {
+    if (self.viewVisible) {
+      [self _reloadMap:YES keepingVisibleCommit:YES];
+    } else {
+      _updatePending = YES;
+    }
+  } else {
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  }
 }
 
 - (void)_setGraphViewBackgroundColors:(BOOL)previewMode {
@@ -248,17 +269,21 @@
   if (_usesCompactLayout) {
     options |= kGIGraphOption_CompactLayout;
   }
+  BOOL hiddenTipsInPlace = [[NSUserDefaults standardUserDefaults] boolForKey:GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace];
+  if (hiddenTipsInPlace) {
+    options |= kGIGraphOption_ShowSkippedTipsInPlace;  // Hidden branches are then shown, just not at the top
+  }
   CFAbsoluteTime time = CFAbsoluteTimeGetCurrent();
   if (_previewHistory) {
     if (force || (_graphView.graph.history != _previewHistory)) {
       NSArray* tipCommits = [self _tipCommitsOfInterestInHistory:_previewHistory];
-      _graphView.hiddenBranchNames = tipCommits ? [self _hiddenBranchNamesInHistory:_previewHistory] : nil;
+      _graphView.hiddenBranchNames = (tipCommits && !hiddenTipsInPlace) ? [self _hiddenBranchNamesInHistory:_previewHistory] : nil;
       _graphView.graph = [[GIGraph alloc] initWithHistory:_previewHistory options:options tipCommits:tipCommits];
       [_delegate mapViewControllerDidReloadGraph:self];
     }
   } else {
     NSArray* tipCommits = [self _tipCommitsOfInterestInHistory:self.repository.history];
-    _graphView.hiddenBranchNames = tipCommits ? [self _hiddenBranchNamesInHistory:self.repository.history] : nil;
+    _graphView.hiddenBranchNames = (tipCommits && !hiddenTipsInPlace) ? [self _hiddenBranchNamesInHistory:self.repository.history] : nil;
     _graphView.graph = [[GIGraph alloc] initWithHistory:self.repository.history options:options tipCommits:tipCommits];
     [_delegate mapViewControllerDidReloadGraph:self];
   }

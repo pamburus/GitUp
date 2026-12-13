@@ -1484,6 +1484,9 @@ static CGSize _CompactBranchTitlesExtent(NSArray* branches, NSSet* hiddenBranchN
   CGSize extent = CGSizeZero;
   for (GIBranch* branch in branches) {
     GINode* node = branch.tipNode;
+    if (node.layer.index) {
+      continue;  // Tips shown in place have labels instead
+    }
     GIBranchTitleLayout* layout = _BranchTitleLayout(branch, node.primaryLine.color, hiddenBranchNames, YES, generation);
     CTFrameRef frame = layout.frame;
     if (frame == NULL) {
@@ -2050,8 +2053,9 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   }
 #endif
 
-  // Draw node labels
-  if (_showsTagLabels || _showsBranchLabels) {
+  // Draw node labels, always for the tips shown in place as they have no titles
+  BOOL tipsInPlace = (_graph.options & kGIGraphOption_ShowSkippedTipsInPlace) != 0;
+  if (_showsTagLabels || _showsBranchLabels || tipsInPlace) {
     CGContextSetLineWidth(context, 1);
     for (GINode* node in _graph.nodesWithReferences) {
       if (node == _selectedNode) {
@@ -2064,9 +2068,10 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
         CGContextSetRGBFillColor(context, 1.0, 0.0, 0.0, 0.666);
         CGContextFillRect(context, NODE_LABEL_BOUNDS(x, y));
 #endif
+        BOOL tipInPlace = tipsInPlace && (node.layer.index > 0) && (node.primaryLine.branch.tipNode == node);
         _DrawNodeLabels(context, x, y, node,
-                        _showsTagLabels && (node.layer.index > 0) ? tagAttributes : nil,
-                        _showsBranchLabels && (node.layer.index > 0) ? branchAttributes : nil,
+                        (_showsTagLabels || tipInPlace) && (node.layer.index > 0) ? tagAttributes : nil,
+                        (_showsBranchLabels || tipInPlace) && (node.layer.index > 0) ? branchAttributes : nil,
                         _hiddenBranchNames);
       }
     }
@@ -2108,6 +2113,9 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
     NSMutableArray* previousRows = compact ? [[NSMutableArray alloc] init] : nil;
     for (GIBranch* branch in _graph.branches.reverseObjectEnumerator) {
       GINode* node = branch.tipNode;
+      if (node.layer.index) {
+        continue;  // Tips shown in place have labels instead
+      }
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
       GIBranchTitleLayout* titleLayout = _BranchTitleLayout(branch, node.primaryLine.color, _hiddenBranchNames, compact, _titleLayoutGeneration);
