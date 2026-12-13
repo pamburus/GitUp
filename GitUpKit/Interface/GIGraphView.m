@@ -1219,9 +1219,10 @@ static GIBranchTitleLayout* _BranchTitleLayout(GIBranch* branch, NSColor* color,
 }
 
 // Returns whether a title drawn at (x, y) with the given text rect may intersect the rect, accounting for its rotation and line offsets
+// Uses the full text width since a line may be drawn wider than kMaxBranchTitleWidth when the next title is far enough
 static BOOL _BranchTitleIntersectsRect(CGFloat x, CGFloat y, CGRect textRect, CGRect rect) {
   CGAffineTransform transform = CGAffineTransformRotate(CGAffineTransformMakeTranslation(x, y), 45.0 / 180.0 * M_PI);
-  CGRect bounds = CGRectMake(0, 0, textRect.origin.x + textRect.size.height + MIN(textRect.size.width, kMaxBranchTitleWidth) + 20, textRect.origin.y + textRect.size.height);
+  CGRect bounds = CGRectMake(0, 0, textRect.origin.x + textRect.size.height + textRect.size.width + 20, textRect.origin.y + textRect.size.height);
   return CGRectIntersectsRect(CGRectInset(CGRectApplyAffineTransform(bounds, transform), -8, -8), rect);
 }
 
