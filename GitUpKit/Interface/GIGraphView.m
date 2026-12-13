@@ -965,8 +965,9 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
   CGFloat offset = _graph.size.height;
   NSArray* nodes = line.nodes;
   NSUInteger count = nodes.count;
-  CGFloat minY = CGRectGetMinY(dirtyRect);
-  CGFloat maxY = CGRectGetMaxY(dirtyRect);
+  // Lines are wide and their segments slanted, so a segment can cover the drawing area while its points are outside of it
+  CGFloat minY = CGRectGetMinY(dirtyRect) - kOverdrawMargin;
+  CGFloat maxY = CGRectGetMaxY(dirtyRect) + kOverdrawMargin;
   BOOL recompute = YES;
 
   // Generate list of node coordinates aka points
@@ -1173,9 +1174,15 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
     CGFloat x1 = pointList[i + 1].x;
     CGFloat y1 = pointList[i + 1].y;
 
-    // Draw line start
+    // Draw line start, or the corner around the first node if the drawing area starts further down the line, as the
+    // corner curve passes through the area below the node
     if (!visible) {
-      _AddClippedLineSegment(context, x0, y0, x1, y1, minY, maxY);
+      if (i > 0) {
+        CGContextMoveToPoint(context, pointList[i - 1].x, pointList[i - 1].y);
+        CGContextAddQuadCurveToPoint(context, x0, y0, x1, y1);
+      } else {
+        _AddClippedLineSegment(context, x0, y0, x1, y1, minY, maxY);
+      }
 
       x0 = x1;
       y0 = y1;
@@ -1187,9 +1194,10 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
     // Draw line segment
     _AddClippedLineSegment(context, x0, y0, x1, y1, minY, maxY);
 
-    // Check if exiting visible area
+    // Stop if exiting visible area, as the rest of the line is below it
     if (y0 < minY) {
-      i = pointCount - 3;
+      visible = YES;
+      break;
     }
 
     // Draw line end
