@@ -52,4 +52,6 @@ extern NSString* const GIGraphViewUserDefaultKey_ThinSecondParentLinks;  // BOOL
 - (void)scrollToNode:(GINode*)node;
 - (void)scrollToSelection;  // Convenience method that calls -scrollToNode:
 - (void)scrollToTip;  // Scroll to tip of graph
+- (GCHistoryCommit*)visibleAnchorCommitWithOffset:(NSPoint*)offset;  // Returns the selected commit if visible, otherwise the commit closest to the center of the visible area, with its offset from the origin of the visible area, or an infinite offset towards the edges of the graph the visible area is at (vertically only if no visible selection)
+- (BOOL)scrollToCommit:(GCHistoryCommit*)commit atVisibleOffset:(NSPoint)offset;  // Scrolls so the commit is at the offset from the origin of the visible area (as far as possible), returns NO if the commit is not in the graph
 @end

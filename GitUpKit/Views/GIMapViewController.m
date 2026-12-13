@@ -219,6 +219,13 @@
 }
 
 - (void)_reloadMap:(BOOL)force {
+  [self _reloadMap:force keepingVisibleCommit:NO];
+}
+
+// If "keepVisibleCommit" is YES, a commit visible before reloading stays at the same place in the visible area as far as possible
+- (void)_reloadMap:(BOOL)force keepingVisibleCommit:(BOOL)keepVisibleCommit {
+  NSPoint anchorOffset = NSZeroPoint;
+  GCHistoryCommit* anchorCommit = keepVisibleCommit ? [_graphView visibleAnchorCommitWithOffset:&anchorOffset] : nil;
   GINode* focus = nil;
   GCHistoryCommit* selectedCommit = _graphView.selectedCommit;
   if (selectedCommit == nil) {
@@ -263,6 +270,10 @@
     } else {
       _graphView.selectedCommit = [self.repository.history historyCommitForCommit:selectedCommit];
     }
+  }
+  if (anchorCommit && [_graphView scrollToCommit:anchorCommit atVisibleOffset:anchorOffset]) {
+    // Scrolled to keep the visible commit in place
+  } else if (selectedCommit) {
     [_graphView scrollToSelection];
   } else if (focus) {
     [_graphView scrollToNode:focus];
@@ -326,7 +337,7 @@
   if (flag != _usesCompactLayout) {
     _usesCompactLayout = flag;
     [self.repository setUserInfo:@((BOOL)!_usesCompactLayout) forKey:kPersistentViewStateKey_DisableCompactLayout];
-    [self _reloadMap:YES];
+    [self _reloadMap:YES keepingVisibleCommit:YES];
   }
 }
 

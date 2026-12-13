@@ -2108,4 +2108,78 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   [self _scrollToTop];
 }
 
+- (GCHistoryCommit*)visibleAnchorCommitWithOffset:(NSPoint*)offset {
+  NSScrollView* scrollView = self.enclosingScrollView;
+  NSRect rect = scrollView.documentVisibleRect;
+  NSSize size = self.frame.size;
+
+  // Prefer the selected commit if visible, otherwise look for the commit closest to the center among the visible layers, skipping dummy nodes as they have no commit of their own
+  GINode* anchor = nil;
+  NSPoint anchorPosition = NSZeroPoint;
+  BOOL selected = NO;
+  if (_selectedNode) {
+    NSPoint position = [self positionForNode:_selectedNode];
+    if (NSPointInRect(position, rect)) {
+      anchor = _selectedNode;
+      anchorPosition = position;
+      selected = YES;
+    }
+  }
+  GILayer* topLayer = anchor ? nil : [self _findLayerAtPosition:NSMaxY(rect) closest:YES];
+  GILayer* bottomLayer = anchor ? nil : [self _findLayerAtPosition:NSMinY(rect) closest:YES];
+  if (topLayer && bottomLayer) {
+    NSArray* layers = _graph.layers;
+    NSPoint center = NSMakePoint(NSMidX(rect), NSMidY(rect));
+    CGFloat bestDistance = CGFLOAT_MAX;
+    for (NSUInteger i = topLayer.index; i <= bottomLayer.index; ++i) {
+      for (GINode* node in [(GILayer*)layers[i] nodes]) {
+        if (node.dummy) {
+          continue;
+        }
+        NSPoint position = [self positionForNode:node];
+        CGFloat dx = position.x - center.x;
+        CGFloat dy = position.y - center.y;
+        CGFloat distance = dx * dx + dy * dy;
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          anchor = node;
+          anchorPosition = position;
+        }
+      }
+    }
+  }
+
+  if (offset) {
+    *offset = NSMakePoint(anchorPosition.x - rect.origin.x, anchorPosition.y - rect.origin.y);
+    // Stay at the edges the visible area is at, except vertically for the selected commit: -scrollToCommit:atVisibleOffset: clamps these offsets to them
+    // (the view is not flipped so the top is at the largest y)
+    if (rect.origin.x < 1.0) {
+      offset->x = CGFLOAT_MAX;
+    }
+    if (selected) {
+      // Keep the vertical position of the selected commit
+    } else if (NSMaxY(rect) > size.height - 1.0) {
+      offset->y = -CGFLOAT_MAX;
+    } else if (rect.origin.y < 1.0) {
+      offset->y = CGFLOAT_MAX;
+    }
+  }
+  return anchor.commit;
+}
+
+- (BOOL)scrollToCommit:(GCHistoryCommit*)commit atVisibleOffset:(NSPoint)offset {
+  GINode* node = commit ? [_graph nodeForCommit:commit] : nil;
+  if (node == nil) {
+    return NO;
+  }
+  NSScrollView* scrollView = self.enclosingScrollView;
+  NSSize visibleSize = scrollView.contentView.bounds.size;
+  NSSize size = self.frame.size;
+  NSPoint position = [self positionForNode:node];
+  NSPoint origin = NSMakePoint(MAX(MIN(position.x - offset.x, size.width - visibleSize.width), 0), MAX(MIN(position.y - offset.y, size.height - visibleSize.height), 0));
+  [scrollView scrollToPoint:origin];
+  [scrollView reflectScrolledClipView:scrollView.contentView];
+  return YES;
+}
+
 @end
