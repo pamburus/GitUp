@@ -29,8 +29,10 @@ extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger delete
 @interface GINode ()
 @property(nonatomic, readonly) GCHistoryCommit* alternateCommit;  // Dummy nodes only and may be nil
 @property(nonatomic) CGFloat x;
+@property(nonatomic, readwrite) GILayer* layer;  // NOT RETAINED - Only changed when moving a node to another layer
 - (instancetype)initWithLayer:(GILayer*)layer primaryLine:(GILine*)line commit:(GCHistoryCommit*)commit dummy:(BOOL)dummy alternateCommit:(GCHistoryCommit*)alternateCommit;
 - (void)addParent:(GINode*)parent;
+- (void)replaceParentAtIndex:(NSUInteger)index withNode:(GINode*)parent;
 @end
 
 @interface GILine ()
@@ -41,6 +43,7 @@ extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger delete
 @property(nonatomic, readonly) GILine* childLine;  // Computed
 - (instancetype)initWithBranch:(GIBranch*)branch;
 - (void)addNode:(GINode*)node;
+- (void)removeNodesInRange:(NSRange)range;
 @end
 
 @interface GIBranch ()
@@ -54,6 +57,9 @@ extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger delete
 - (void)addNode:(GINode*)node;
 - (void)insertNode:(GINode*)node atIndex:(NSUInteger)index;
 - (void)addLine:(GILine*)line;
+- (void)removeNodeAtIndex:(NSUInteger)index;
+- (void)replaceNodeAtIndex:(NSUInteger)index withNode:(GINode*)node;
+- (void)removeLine:(GILine*)line;
 @end
 
 #if __GI_HAS_APPKIT__

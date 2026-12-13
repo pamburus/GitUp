@@ -74,6 +74,20 @@
   _parentCount += 1;
 }
 
+- (void)replaceParentAtIndex:(NSUInteger)index withNode:(GINode*)parent {
+  XLOG_DEBUG_CHECK(index < _parentCount);
+  if (index == 0) {
+    _mainParent = parent;
+    if (_parentCount > 2) {
+      CFArraySetValueAtIndex(_additionalParents, 0, parent);
+    }
+  } else if (_parentCount == 2) {
+    _additionalParents = parent;
+  } else {
+    CFArraySetValueAtIndex(_additionalParents, index, parent);
+  }
+}
+
 - (NSString*)description {
   return [NSString stringWithFormat:@"%c%04lu%c %@", _dummy ? '(' : ' ', (unsigned long)_layer.index, _dummy ? ')' : ' ', _commit];
 }

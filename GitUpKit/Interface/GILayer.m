@@ -61,6 +61,21 @@
   CFArrayAppendValue(_lines, (const void*)line);
 }
 
+- (void)removeNodeAtIndex:(NSUInteger)index {
+  CFArrayRemoveValueAtIndex(_nodes, index);
+}
+
+- (void)replaceNodeAtIndex:(NSUInteger)index withNode:(GINode*)node {
+  CFArraySetValueAtIndex(_nodes, index, (const void*)node);
+}
+
+- (void)removeLine:(GILine*)line {
+  CFIndex index = CFArrayGetFirstIndexOfValue(_lines, CFRangeMake(0, CFArrayGetCount(_lines)), (const void*)line);
+  if (index != kCFNotFound) {
+    CFArrayRemoveValueAtIndex(_lines, index);
+  }
+}
+
 - (NSString*)description {
   return [NSString stringWithFormat:@"[%@] Index=%lu Y=%g Nodes=%lu Lines=%lu", self.class, (unsigned long)_index, _y, (unsigned long)self.nodes.count, (unsigned long)self.lines.count];
 }

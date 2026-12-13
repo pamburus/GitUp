@@ -50,6 +50,10 @@
   CFArrayAppendValue(_nodes, (const void*)node);
 }
 
+- (void)removeNodesInRange:(NSRange)range {
+  CFArrayReplaceValues(_nodes, CFRangeMake(range.location, range.length), NULL, 0);
+}
+
 - (BOOL)isVirtual {
   GINode* firstNode = self.nodes.firstObject;
   return firstNode.dummy;

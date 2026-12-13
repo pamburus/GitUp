@@ -745,12 +745,28 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
   }
   [_layers addObject:layer];
 
+  // When starting deferred tips in the compact layout, keep where the nodes of each layer start in the list of nodes to find them quickly when lowering their branches
+  NSUInteger* layerNodeOffsets = NULL;
+  NSUInteger layerNodeCapacity = 0;
+  if (tipGroups) {
+    layerNodeCapacity = 1024;
+    layerNodeOffsets = malloc(layerNodeCapacity * sizeof(NSUInteger));
+    layerNodeOffsets[0] = 0;
+  }
+
   // Add next layers following commit parent hierarchy
   GILayer* previousLayer = layer;
   while (1) {
     @autoreleasepool {
       // Create a new empty layer
       layer = [[GILayer alloc] initWithIndex:self.layers.count];
+      if (layerNodeOffsets) {
+        if (layer.index >= layerNodeCapacity) {
+          layerNodeCapacity *= 2;
+          layerNodeOffsets = realloc(layerNodeOffsets, layerNodeCapacity * sizeof(NSUInteger));
+        }
+        layerNodeOffsets[layer.index] = _nodes.count;
+      }
 
       int canHoldBack = -1;  // Unknown until a merge commit needs to be held back in this layer
       int* canHoldBackPointer = &canHoldBack;
@@ -954,6 +970,11 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
     }
   }
 
+  if (layerNodeOffsets) {
+    [self _lowerDeferredTipLines:tipGroups.keyEnumerator.allObjects layerNodeOffsets:layerNodeOffsets];
+    free(layerNodeOffsets);
+  }
+
   if (skipped) {
     free(skipped);
   }
@@ -966,6 +987,128 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
   }
   GC_POINTER_LIST_FREE(newSkipList);
   GC_POINTER_LIST_FREE(skipList);
+}
+
+// Returns the number of children of a commit shown in the graph
+static NSUInteger _CountShownChildren(GCHistoryCommit* commit, GINode* __unsafe_unretained* _mapping) {
+  NSUInteger count = 0;
+  for (GCHistoryCommit* child in commit.children) {
+    if (MAP_COMMIT_TO_NODE(child)) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+// Deferred tips start before the commit their branch originates from is placed, and that commit may wait longer than expected, leaving the commits of the
+// branch at the top of a line that waits for it: if the branch is only a chain of commits, they are moved down to the bottom of that line so that it is short
+// The chain moves into the places of the line in the layers below, so the order of the nodes in all the layers is kept and there are no new crossings,
+// and only the lines of the deferred tips are visited
+- (void)_lowerDeferredTipLines:(NSArray*)lines layerNodeOffsets:(NSUInteger*)layerNodeOffsets {
+  NSUInteger layerCount = _layers.count;
+  NSMutableIndexSet* removedIndexes = nil;
+  for (GILine* line in lines) {
+    NSArray* nodes = line.nodes;
+    NSUInteger count = nodes.count;
+
+    // Find the chain of commits starting the line, with one parent each and no other children than the previous one
+    NSUInteger chainCount = 0;
+    while (chainCount < count) {
+      GINode* node = nodes[chainCount];
+      if (node.dummy || (node.primaryLine != line) || (node.parentCount != 1) || (_CountShownChildren(node.commit, _mapping) != (chainCount ? 1 : 0))) {
+        break;
+      }
+      ++chainCount;
+    }
+    if ((chainCount == 0) || (chainCount == count)) {
+      continue;
+    }
+
+    // Find the dummy nodes of the line waiting below the chain
+    NSUInteger waitCount = 0;
+    while (chainCount + waitCount < count) {
+      GINode* node = nodes[chainCount + waitCount];
+      if (!node.dummy || (node.primaryLine != line)) {
+        break;
+      }
+      ++waitCount;
+    }
+    GINode* chainNode = nodes[chainCount - 1];
+    if ((waitCount == 0) || (chainCount + waitCount == count) || ([chainNode parentAtIndex:0] != nodes[chainCount])) {
+      continue;
+    }
+    GINode* lastWaitNode = nodes[chainCount + waitCount - 1];
+    GINode* forkNode = nodes[chainCount + waitCount];
+    if ([lastWaitNode parentAtIndex:0] != forkNode) {
+      continue;
+    }
+
+    // Find the indexes of the nodes of the line in their layers and make sure no layer the line leaves becomes empty
+    NSUInteger total = chainCount + waitCount;
+    NSUInteger* indexes = malloc(total * sizeof(NSUInteger));
+    BOOL valid = YES;
+    for (NSUInteger j = 0; j < total; ++j) {
+      GINode* node = nodes[j];
+      NSArray* layerNodes = node.layer.nodes;
+      indexes[j] = [layerNodes indexOfObjectIdenticalTo:node];
+      if ((indexes[j] == NSNotFound) || ((j < waitCount) && (layerNodes.count < 2))) {
+        valid = NO;
+        break;
+      }
+    }
+    if (!valid) {
+      free(indexes);
+      continue;
+    }
+
+    // Move the chain down into the places of the line in the layers below and remove the line from the layers above
+    GILayer* __unsafe_unretained* layers = (GILayer * __unsafe_unretained*)malloc(total * sizeof(GILayer*));
+    for (NSUInteger j = 0; j < total; ++j) {
+      layers[j] = [(GINode*)nodes[j] layer];
+    }
+    for (NSUInteger j = waitCount; j < total; ++j) {
+      GINode* node = nodes[j - waitCount];
+      [layers[j] replaceNodeAtIndex:indexes[j] withNode:node];
+      node.layer = layers[j];
+    }
+    for (NSUInteger j = 0; j < waitCount; ++j) {
+      [layers[j] removeNodeAtIndex:indexes[j]];
+      [layers[j] removeLine:line];
+    }
+    [chainNode replaceParentAtIndex:0 withNode:forkNode];
+
+    // Drop the dummy nodes from the line and the list of nodes (they are in the part of the list of their original layer)
+    if (!removedIndexes) {
+      removedIndexes = [[NSMutableIndexSet alloc] init];
+    }
+    for (NSUInteger j = chainCount; j < total; ++j) {
+      GINode* node = nodes[j];
+      NSUInteger layerIndex = layers[j].index;
+      NSUInteger start = layerNodeOffsets[layerIndex];
+      NSUInteger end = (layerIndex + 1 < layerCount) ? layerNodeOffsets[layerIndex + 1] : _nodes.count;
+      NSUInteger index = [_nodes indexOfObjectIdenticalTo:node inRange:NSMakeRange(start, end - start)];
+      XLOG_DEBUG_CHECK(index != NSNotFound);
+      if (index != NSNotFound) {
+        [removedIndexes addIndex:index];
+      }
+    }
+    [line removeNodesInRange:NSMakeRange(chainCount, waitCount)];
+    _numberOfDummyNodes -= waitCount;
+    free(layers);
+    free(indexes);
+  }
+
+  // Remove the dropped nodes by moving the last nodes into their places, as the order of the list does not matter, going down so the last nodes are kept
+  if (removedIndexes) {
+    [removedIndexes enumerateIndexesWithOptions:NSEnumerationReverse
+                                     usingBlock:^(NSUInteger index, BOOL* stop) {
+                                       NSUInteger last = _nodes.count - 1;
+                                       if (index != last) {
+                                         [_nodes exchangeObjectAtIndex:index withObjectAtIndex:last];
+                                       }
+                                       [_nodes removeLastObject];
+                                     }];
+  }
 }
 
 #define kStepLookAhead 12
