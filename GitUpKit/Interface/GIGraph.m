@@ -323,7 +323,7 @@ static BOOL _DeferredBranchesLeadOnlyTo(GCHistoryCommit* commit, BOOL* deferred,
 // Walks up from the non-deferred child "child" of a commit with deferred branches along the line leading to it, at most "distance" commits, and returns
 // the commit reached, or nil if the line does not lead straight to the commit. The deferred branches can start next to that line from there on without
 // crossing other lines, as long as no other line joins or leaves it: the walk stops at merges, at commits with other non-deferred children and at tips.
-static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger distance, BOOL* deferred, GCOrderedSet* tips, NSUInteger* reached, NSMutableSet* walked) {
+static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger distance, BOOL* deferred, GCOrderedSet* tips, NSMutableSet* walked) {
   if ((child.parents.count != 1) || [tips containsObject:child]) {
     return nil;
   }
@@ -349,7 +349,6 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
     [walked addObject:commit];
     ++count;
   }
-  *reached = count;
   return commit;
 }
 
@@ -588,6 +587,7 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
   NSMapTable* earlyStartGroups = nil;  // Commits starting the deferred branches of commits (groups) early, mapped to these groups
   NSMapTable* earlyStartCounts = nil;  // Number of lines of each group which still have to reach the commit from which its deferred branches start early
   NSMapTable* earlyStartChains = nil;  // Commits on the lines leading to each group from where its deferred branches start early
+  BOOL* earlyStarts = NULL;  // Whether each commit is in earlyStartGroups, to avoid looking up every commit placed
   if (deferred && compact) {
     earlyStartGroups = [NSMapTable strongToStrongObjectsMapTable];
     earlyStartCounts = [NSMapTable strongToStrongObjectsMapTable];
@@ -620,9 +620,8 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
           continue;
         }
         // The other lines reaching the commit end there like the deferred branches, so they cannot cross them
-        NSUInteger reached = 0;
-        GCHistoryCommit* startCommit = _FindEarlyStartCommit(child, height, deferred, tips, &reached, walked);
-        if (startCommit && (reached >= 2)) {  // Not worth it if the line only leads straight to the commit from right above it
+        GCHistoryCommit* startCommit = _FindEarlyStartCommit(child, height, deferred, tips, walked);
+        if (startCommit) {
           [startCommits addObject:startCommit];
         }
       }
@@ -630,6 +629,10 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
         continue;
       }
       for (GCHistoryCommit* startCommit in startCommits) {
+        if (!earlyStarts) {
+          earlyStarts = calloc(_history.nextAutoIncrementID, sizeof(BOOL));
+        }
+        earlyStarts[startCommit.autoIncrementID] = YES;
         NSMutableArray* groups = [earlyStartGroups objectForKey:startCommit];
         if (!groups) {
           groups = [[NSMutableArray alloc] init];
@@ -698,6 +701,7 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
   NSMutableArray* pendingTips = deferred ? [[NSMutableArray alloc] init] : nil;  // Pairs of tip and group, in starting order
   NSMapTable* tipAnchors = deferred ? [NSMapTable strongToStrongObjectsMapTable] : nil;  // Line after which to start the next tip of each group
   NSMapTable* tipGroups = earlyStartChains ? [NSMapTable strongToStrongObjectsMapTable] : nil;  // Group of the line of each tip started
+  NSMutableSet* earlyStartedGroups = earlyStartChains ? [[NSMutableSet alloc] init] : nil;  // Groups whose deferred branches were queued to start early
   void (^startPendingTip)(GILayer*, NSUInteger) = ^(GILayer* layer, NSUInteger index) {
     NSArray* pair = pendingTips.firstObject;
     [pendingTips removeObjectAtIndex:0];
@@ -792,7 +796,7 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
         [line addNode:node];
 
         // If the commit is the last one starting the deferred branches of a commit early to be placed, queue them to start next to its line
-        if (ready && earlyStartGroups) {
+        if (ready && earlyStarts && earlyStarts[commit.autoIncrementID]) {
           for (GCHistoryCommit* group in [earlyStartGroups objectForKey:commit]) {
             NSUInteger count = [[earlyStartCounts objectForKey:group] unsignedIntegerValue] - 1;
             [earlyStartCounts setObject:@(count) forKey:group];
@@ -806,6 +810,7 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
             }
             if (![tipAnchors objectForKey:group]) {
               [tipAnchors setObject:line forKey:group];
+              [earlyStartedGroups addObject:group];
             }
           }
         }
@@ -890,16 +895,29 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
           GILine* anchor = [tipAnchors objectForKey:group];
           NSArray* nodes = layer.nodes;
           NSUInteger index = NSNotFound;
-          for (NSUInteger i = nodes.count; i > 0; --i) {
-            GINode* node = nodes[i - 1];
-            if ((node.primaryLine == anchor) || (node.dummy && (node.commit == group))) {
-              index = i;
-              break;
+          // If the deferred branches of the group start early, other lines waiting for its commit can be further right, beyond lines which do not
+          // lead to it, so they start next to their anchor if possible
+          BOOL early = [earlyStartedGroups containsObject:group];
+          if (early) {
+            for (NSUInteger i = nodes.count; i > 0; --i) {
+              if ([(GINode*)nodes[i - 1] primaryLine] == anchor) {
+                index = i;
+                break;
+              }
+            }
+          }
+          if (index == NSNotFound) {
+            for (NSUInteger i = nodes.count; i > 0; --i) {
+              GINode* node = nodes[i - 1];
+              if ((node.primaryLine == anchor) || (node.dummy && (node.commit == group))) {
+                index = i;
+                break;
+              }
             }
           }
           // If the deferred branches of the group start early, they also start to the right of the deferred branches originating from commits further up
           // the line they start next to, as these end first
-          NSSet* chain = (index != NSNotFound) ? [earlyStartChains objectForKey:group] : nil;
+          NSSet* chain = (early && (index != NSNotFound)) ? [earlyStartChains objectForKey:group] : nil;
           if (chain) {
             while (index < nodes.count) {
               id otherGroup = [tipGroups objectForKey:[(GINode*)nodes[index] primaryLine]];
@@ -909,7 +927,14 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
               ++index;
             }
           }
-          if ((index != NSNotFound) || !placed) {
+          // Wait for the next layer if a commit next to the tip has references, as their labels would overlap, unless the graph would not progress
+          BOOL labelsOverlap = NO;
+          if (index != NSNotFound) {
+            GINode* left = (index > 0) ? nodes[index - 1] : nil;
+            GINode* right = (index < nodes.count) ? nodes[index] : nil;
+            labelsOverlap = (left && !left.dummy && left.commit.hasReferences) || (right && !right.dummy && right.commit.hasReferences);
+          }
+          if (((index != NSNotFound) && !labelsOverlap) || !placed) {
             startPendingTip(layer, (index != NSNotFound) ? index : nodes.count);
           }
         }
@@ -942,6 +967,9 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
   if (deferred) {
     free(deferred);
     free(started);
+  }
+  if (earlyStarts) {
+    free(earlyStarts);
   }
   GC_POINTER_LIST_FREE(newSkipList);
   GC_POINTER_LIST_FREE(skipList);
