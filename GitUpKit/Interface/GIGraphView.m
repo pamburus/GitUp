@@ -39,6 +39,7 @@
 #define kMainLineNodeLargeDiameter 10
 
 #define kSubLineWidth 2
+#define kSecondParentLinkWidth 1
 #define kSubNodeDiameter 8
 
 #define kEpsilon 0.001
@@ -87,12 +88,15 @@
 - (void)_scrollToRight;
 @end
 
+NSString* const GIGraphViewUserDefaultKey_ThinSecondParentLinks = @"GIGraphViewUserDefaultKey_ThinSecondParentLinks";
+
 static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 
 @implementation GIGraphView {
   NSDateFormatter* _dateFormatter;
   NSUInteger _titleLayoutGeneration;  // Incremented to invalidate cached branch title layouts
+  BOOL _thinSecondParentLinks;
 }
 
 #pragma mark Initialization
@@ -101,8 +105,23 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
   _dateFormatter = [[NSDateFormatter alloc] init];
   _dateFormatter.dateStyle = NSDateFormatterShortStyle;
   _dateFormatter.timeStyle = NSDateFormatterShortStyle;
+  _thinSecondParentLinks = [[NSUserDefaults standardUserDefaults] boolForKey:GIGraphViewUserDefaultKey_ThinSecondParentLinks];
+  [[NSUserDefaults standardUserDefaults] addObserver:self forKeyPath:GIGraphViewUserDefaultKey_ThinSecondParentLinks options:0 context:(void*)[GIGraphView class]];
 
   self.graph = nil;
+}
+
+// WARNING: This can be called several times when the default has been changed
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
+  if (context == (void*)[GIGraphView class]) {
+    BOOL thin = [[NSUserDefaults standardUserDefaults] boolForKey:GIGraphViewUserDefaultKey_ThinSecondParentLinks];
+    if (thin != _thinSecondParentLinks) {
+      _thinSecondParentLinks = thin;
+      [self setNeedsDisplay:YES];
+    }
+  } else {
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  }
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -120,6 +139,7 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 }
 
 - (void)dealloc {
+  [[NSUserDefaults standardUserDefaults] removeObserver:self forKeyPath:GIGraphViewUserDefaultKey_ThinSecondParentLinks context:(void*)[GIGraphView class]];
   [self _setSelectedNode:nil display:NO scroll:NO notify:NO];
 
   [[NSNotificationCenter defaultCenter] removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
@@ -588,6 +608,27 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 }
 
 #pragma mark - Drawing
+
+// A line that starts on a merge commit of another line is the link from that merge commit to one of its second and later parents,
+// until the first commit of the line or the commit of another line it ends on, so returns this commit or nil
+static GINode* _SecondParentLinkEnd(GILine* line) {
+  NSArray* nodes = line.nodes;
+  NSUInteger count = nodes.count;
+  if (count < 2) {
+    return nil;
+  }
+  GINode* firstNode = nodes[0];
+  if ((firstNode.primaryLine == line) || (firstNode.commit.parents.count < 2)) {
+    return nil;
+  }
+  for (NSUInteger i = 1; i < count; ++i) {
+    GINode* node = nodes[i];
+    if (!node.dummy) {
+      return node;
+    }
+  }
+  return nil;
+}
 
 static GINode* _FirstRealNode(GILine* line) {
   for (GINode* node in line.nodes) {
@@ -1089,7 +1130,28 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
       CGPathRelease(dashedPath);
       CGPathRelease(path);
     } else {
-      _StrokeLinePath(line, context, NULL, line.branchMainLine ? kMainLineWidth : kSubLineWidth, NO);
+      GINode* linkEnd = _thinSecondParentLinks ? _SecondParentLinkEnd(line) : nil;
+      if (linkEnd) {
+        // Only the part of the line from the merge commit to the second parent is thin
+        CGPathRef path = CGContextCopyPath(context);
+        CGContextBeginPath(context);
+        CGMutablePathRef solidPath = CGPathCreateMutable();
+        CGMutablePathRef thinPath = CGPathCreateMutable();
+        CGFloat transitionY = CONVERT_Y(offset - linkEnd.layer.y);
+        _SplitLinePath(path, transitionY, solidPath, thinPath);
+        CGFloat width = line.branchMainLine ? kMainLineWidth : kSubLineWidth;
+        if (!CGPathIsEmpty(solidPath)) {
+          _StrokeLinePath(line, context, solidPath, width, NO);
+        }
+        if (!CGPathIsEmpty(thinPath)) {
+          _StrokeLinePath(line, context, thinPath, kSecondParentLinkWidth, NO);
+        }
+        CGPathRelease(solidPath);
+        CGPathRelease(thinPath);
+        CGPathRelease(path);
+      } else {
+        _StrokeLinePath(line, context, NULL, line.branchMainLine ? kMainLineWidth : kSubLineWidth, NO);
+      }
     }
   }
 

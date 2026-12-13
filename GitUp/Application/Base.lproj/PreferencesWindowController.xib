@@ -397,12 +397,12 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                     </constraints>
                                 </view>
                             </tabViewItem>
-                            <tabViewItem label="{500, 322}" identifier="advanced" id="Qdl-lQ-O4q">
+                            <tabViewItem label="{500, 360}" identifier="advanced" id="Qdl-lQ-O4q">
                                 <view key="view" translatesAutoresizingMaskIntoConstraints="NO" id="8CG-H0-Xhk">
-                                    <rect key="frame" x="0.0" y="0.0" width="503" height="319"/>
+                                    <rect key="frame" x="0.0" y="0.0" width="503" height="357"/>
                                     <subviews>
                                         <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="vpU-gW-P72">
-                                            <rect key="frame" x="49" y="289" width="83" height="16"/>
+                                            <rect key="frame" x="49" y="327" width="83" height="16"/>
                                             <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" allowsUndo="NO" sendsActionOnEndEditing="YES" alignment="right" title="External Diff:" id="WZ7-h0-Fpb">
                                                 <font key="font" metaFont="system"/>
                                                 <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
@@ -410,7 +410,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </textFieldCell>
                                         </textField>
                                         <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="mZX-yf-dtK">
-                                            <rect key="frame" x="135" y="283" width="144" height="25"/>
+                                            <rect key="frame" x="135" y="321" width="144" height="25"/>
                                             <popUpButtonCell key="cell" type="push" title="FileMerge" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" autoenablesItems="NO" altersStateOfSelectedItem="NO" selectedItem="szc-39-qmN" id="yfJ-9J-pbb">
                                                 <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
                                                 <font key="font" metaFont="menu"/>
@@ -437,7 +437,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </connections>
                                         </popUpButton>
                                         <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="2WJ-iR-f3R">
-                                            <rect key="frame" x="32" y="255" width="100" height="16"/>
+                                            <rect key="frame" x="32" y="293" width="100" height="16"/>
                                             <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" allowsUndo="NO" sendsActionOnEndEditing="YES" alignment="right" title="External Merge:" id="2DT-l7-dgY">
                                                 <font key="font" metaFont="system"/>
                                                 <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
@@ -445,7 +445,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </textFieldCell>
                                         </textField>
                                         <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Ud9-w0-9vK">
-                                            <rect key="frame" x="135" y="249" width="144" height="25"/>
+                                            <rect key="frame" x="135" y="287" width="144" height="25"/>
                                             <popUpButtonCell key="cell" type="push" title="FileMerge" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" autoenablesItems="NO" altersStateOfSelectedItem="NO" selectedItem="Zln-Lm-NeH" id="NHJ-tA-W14">
                                                 <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
                                                 <font key="font" metaFont="menu"/>
@@ -472,7 +472,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </connections>
                                         </popUpButton>
                                         <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="yk0-pw-L66">
-                                            <rect key="frame" x="20" y="221" width="112" height="16"/>
+                                            <rect key="frame" x="20" y="259" width="112" height="16"/>
                                             <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" allowsUndo="NO" sendsActionOnEndEditing="YES" alignment="right" title="External Terminal:" id="2fJ-Wk-1yE">
                                                 <font key="font" metaFont="system"/>
                                                 <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
@@ -480,7 +480,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </textFieldCell>
                                         </textField>
                                         <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="t3W-1A-hzN">
-                                            <rect key="frame" x="135" y="215" width="91" height="25"/>
+                                            <rect key="frame" x="135" y="253" width="91" height="25"/>
                                             <popUpButtonCell key="cell" type="push" title="Terminal" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" autoenablesItems="NO" altersStateOfSelectedItem="NO" selectedItem="UlY-xH-pGx" id="5eq-0P-7Rr">
                                                 <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
                                                 <font key="font" metaFont="menu"/>
@@ -506,7 +506,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </connections>
                                         </popUpButton>
                                         <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="b9G-MU-MDn">
-                                            <rect key="frame" x="71" y="175" width="61" height="16"/>
+                                            <rect key="frame" x="71" y="213" width="61" height="16"/>
                                             <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" allowsUndo="NO" sendsActionOnEndEditing="YES" alignment="right" title="Remotes:" id="LAp-ea-WLX">
                                                 <font key="font" metaFont="system"/>
                                                 <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
@@ -514,7 +514,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </textFieldCell>
                                         </textField>
                                         <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="w2N-io-xkS">
-                                            <rect key="frame" x="136" y="175" width="126" height="16"/>
+                                            <rect key="frame" x="136" y="213" width="126" height="16"/>
                                             <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" allowsUndo="NO" sendsActionOnEndEditing="YES" alignment="left" title="Automatically check" id="X1v-BK-dAQ">
                                                 <font key="font" metaFont="system"/>
                                                 <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
@@ -522,7 +522,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </textFieldCell>
                                         </textField>
                                         <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="ZYX-Yt-1fl">
-                                            <rect key="frame" x="265" y="169" width="145" height="25"/>
+                                            <rect key="frame" x="265" y="207" width="145" height="25"/>
                                             <popUpButtonCell key="cell" type="push" title="Never" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" autoenablesItems="NO" altersStateOfSelectedItem="NO" selectedItem="KgR-3b-gT5" id="Pdg-S3-YXJ">
                                                 <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
                                                 <font key="font" metaFont="menu"/>
@@ -546,7 +546,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </connections>
                                         </popUpButton>
                                         <button translatesAutoresizingMaskIntoConstraints="NO" id="Xxa-CO-ELY">
-                                            <rect key="frame" x="136" y="148" width="327" height="18"/>
+                                            <rect key="frame" x="136" y="186" width="327" height="18"/>
                                             <buttonCell key="cell" type="check" title="Allow quick confirmation of dangerous operations" bezelStyle="regularSquare" imagePosition="left" state="on" inset="2" id="uJq-iS-sPr">
                                                 <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                                                 <font key="font" metaFont="system"/>
@@ -556,7 +556,7 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                             </connections>
                                         </button>
                                         <textField verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" preferredMaxLayoutWidth="355" translatesAutoresizingMaskIntoConstraints="NO" id="Ad9-ef-Jqv">
-                                            <rect key="frame" x="136" y="115" width="359" height="28"/>
+                                            <rect key="frame" x="136" y="153" width="359" height="28"/>
                                             <textFieldCell key="cell" controlSize="small" sendsActionOnEndEditing="YES" alignment="left" title="This allows dangerous operations on remotes, like force push, to be confirmed by pressing the Return key in dialogs." id="LQY-Xb-bQ5">
                                                 <font key="font" metaFont="smallSystem"/>
                                                 <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
@@ -596,7 +596,25 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                                 <color key="backgroundColor" name="controlColor" catalog="System" colorSpace="catalog"/>
                                             </textFieldCell>
                                         </textField>
-                                    </subviews>
+                                                                            <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="Mp1-Lb-Map">
+                                            <rect key="frame" x="96" y="116" width="36" height="16"/>
+                                            <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" allowsUndo="NO" sendsActionOnEndEditing="YES" alignment="right" title="Map:" id="Mp1-Lc-Map">
+                                                <font key="font" metaFont="system"/>
+                                                <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                                                <color key="backgroundColor" name="controlColor" catalog="System" colorSpace="catalog"/>
+                                            </textFieldCell>
+                                        </textField>
+                                        <button translatesAutoresizingMaskIntoConstraints="NO" id="Mp1-Cb-Fad">
+                                            <rect key="frame" x="136" y="115" width="285" height="18"/>
+                                            <buttonCell key="cell" type="check" title="Draw thin links to second parents of merges" bezelStyle="regularSquare" imagePosition="left" inset="2" id="Mp1-Cc-Fad">
+                                                <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                                                <font key="font" metaFont="system"/>
+                                            </buttonCell>
+                                            <connections>
+                                                <binding destination="AR1-cq-KNa" name="value" keyPath="values.GIGraphViewUserDefaultKey_ThinSecondParentLinks" id="Mp1-Bd-Fad"/>
+                                            </connections>
+                                        </button>
+</subviews>
                                     <constraints>
                                         <constraint firstItem="PtA-hG-Qmn" firstAttribute="top" secondItem="7N4-S9-iWL" secondAttribute="bottom" constant="7" id="0jF-AZ-pFh"/>
                                         <constraint firstItem="yk0-pw-L66" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="8CG-H0-Xhk" secondAttribute="leading" constant="10" id="0kT-Xq-Gqd"/>
@@ -629,7 +647,13 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                         <constraint firstItem="w2N-io-xkS" firstAttribute="centerY" secondItem="ZYX-Yt-1fl" secondAttribute="centerY" id="e3m-cQ-mcf"/>
                                         <constraint firstItem="t3W-1A-hzN" firstAttribute="top" secondItem="Ud9-w0-9vK" secondAttribute="bottom" constant="14" id="eom-Ur-gav"/>
                                         <constraint firstItem="yk0-pw-L66" firstAttribute="trailing" secondItem="2WJ-iR-f3R" secondAttribute="trailing" id="iPA-Cz-wav"/>
-                                        <constraint firstItem="7N4-S9-iWL" firstAttribute="top" secondItem="Ad9-ef-Jqv" secondAttribute="bottom" constant="20" id="ibj-rr-mkx"/>
+                                        <constraint firstItem="7N4-S9-iWL" firstAttribute="top" secondItem="Mp1-Cb-Fad" secondAttribute="bottom" constant="20" id="ibj-rr-mkx"/>
+                                        <constraint firstItem="Mp1-Cb-Fad" firstAttribute="top" secondItem="Ad9-ef-Jqv" secondAttribute="bottom" constant="20" id="Mp1-C1-Fad"/>
+                                        <constraint firstItem="Mp1-Cb-Fad" firstAttribute="leading" secondItem="mZX-yf-dtK" secondAttribute="leading" id="Mp1-C2-Fad"/>
+                                        <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="Mp1-Cb-Fad" secondAttribute="trailing" constant="10" id="Mp1-C3-Fad"/>
+                                        <constraint firstItem="Mp1-Lb-Map" firstAttribute="centerY" secondItem="Mp1-Cb-Fad" secondAttribute="centerY" id="Mp1-C4-Fad"/>
+                                        <constraint firstItem="Mp1-Lb-Map" firstAttribute="trailing" secondItem="mi3-Eg-51i" secondAttribute="trailing" id="Mp1-C5-Fad"/>
+                                        <constraint firstItem="Mp1-Lb-Map" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="8CG-H0-Xhk" secondAttribute="leading" constant="10" id="Mp1-C6-Fad"/>
                                         <constraint firstItem="b9G-MU-MDn" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="8CG-H0-Xhk" secondAttribute="leading" constant="10" id="iux-qd-Tc7"/>
                                         <constraint firstItem="ZYX-Yt-1fl" firstAttribute="leading" secondItem="w2N-io-xkS" secondAttribute="trailing" constant="8" id="jh8-xJ-ns2"/>
                                         <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="Ud9-w0-9vK" secondAttribute="trailing" constant="10" id="lFx-57-27Z"/>

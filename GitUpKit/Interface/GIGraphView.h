@@ -17,6 +17,8 @@
 
 @class GIGraphView, GILayer, GINode, GIGraph, GCHistoryCommit;
 
+extern NSString* const GIGraphViewUserDefaultKey_ThinSecondParentLinks;  // BOOL. Draws the links from merge commits to their second and later parents with thin lines.
+
 @protocol GIGraphViewDelegate <NSObject>
 - (void)graphViewDidChangeSelection:(GIGraphView*)graphView;
 - (void)graphView:(GIGraphView*)graphView didDoubleClickOnNode:(GINode*)node;
