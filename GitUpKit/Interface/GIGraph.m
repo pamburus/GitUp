@@ -1058,15 +1058,40 @@ static CGFloat _CompactTipGap(GINode* node) {
     }
   }
 
+  // With the compact layout, the position and the line of each node are also kept in C arrays for straightening the lines below
+  NSArray* layers = self.layers;
+  NSUInteger layerCount = layers.count;
+  NSUInteger* offsets = NULL;  // Index of the first node of each layer in the arrays
+  float* positions = NULL;
+  uint32_t* lineIndexes = NULL;
+  NSUInteger nodeCount = 0;
+  NSUInteger capacity = 0;
+  if (compact) {
+    offsets = malloc((layerCount + 1) * sizeof(NSUInteger));
+  }
+
   CGFloat maxX = 0.0;
-  for (CFIndex i = 0, count = self.layers.count; i < count; ++i) {
-    GILayer* layer = self.layers[i];
+  for (NSUInteger i = 0; i < layerCount; ++i) {
+    GILayer* layer = layers[i];
+    NSArray* nodes = layer.nodes;
+    if (compact) {
+      offsets[i] = nodeCount;
+      if (nodeCount + nodes.count > capacity) {
+        capacity = MAX(2 * capacity, nodeCount + nodes.count + 1024);
+        positions = realloc(positions, capacity * sizeof(float));
+        lineIndexes = realloc(lineIndexes, capacity * sizeof(uint32_t));
+      }
+    }
 
     CGFloat lastX = 0.0;
     NSUInteger index = 0;
-    for (GINode* node in layer.nodes) {
+    for (GINode* node in nodes) {
+      NSUInteger lineIndex = (NSUInteger)node.primaryLine.x;
+      if (compact) {
+        lineIndexes[nodeCount + index] = (uint32_t)lineIndex;
+      }
       if (index) {
-        LineState* state = &states[(NSUInteger)node.primaryLine.x];
+        LineState* state = &states[lineIndex];
         CGFloat minX = _MinimumNodeX(compact, state->mainLine, lastX, (compact && !i) ? _CompactTipGap(node) : 1.0);
         CGFloat x = state->x;
         if (x <= minX) {
@@ -1088,11 +1113,222 @@ static CGFloat _CompactTipGap(GINode* node) {
       } else {
         node.x = 0.0;  // Replace the look-ahead value from above
       }
+      if (compact) {
+        positions[nodeCount + index] = (float)node.x;
+      }
       ++index;
     }
+    nodeCount += index;
 
     layer.y = layer.index;
   }
+  if (compact) {
+    offsets[layerCount] = nodeCount;
+  }
+
+  // Lines start as far left as possible and are pushed right further down by the lines appearing on their left, but stepping left above that only helps
+  // if the room is used, so nodes are moved right towards the position of their line in the layer below as far as the next node in their layer allows
+  // This is done in two passes over the C arrays that keep the order of the nodes in their layers:
+  // - going up the layers and from right to left in each layer so that the next node is already in place, the furthest each node can go is computed
+  // - going down the layers and from left to right, each node moves there but at most one column right of its line in the layer above, so lines step at 45 degrees
+  if (compact) {
+    float* furthestPositions = malloc(MAX(nodeCount, 1) * sizeof(float));
+    float* linePositions = malloc(MAX(lineCount, 1) * sizeof(float));  // Position of each line in the previous layer of the pass or -1 if none
+    BOOL* changed = calloc(MAX(layerCount, 1), sizeof(BOOL));  // Whether a node of each layer moved
+    BOOL* moved = calloc(MAX(nodeCount, 1), sizeof(BOOL));
+    BOOL* tipLines = calloc(MAX(lineCount, 1), sizeof(BOOL));  // Whether each line starts at the tip of its branch
+    int32_t* tipParentLines = malloc(MAX(lineCount, 1) * sizeof(int32_t));  // Line of the parent in the next layer of each tip that is alone on its line or -1 if none
+    for (NSUInteger i = 0; i < lineCount; ++i) {
+      tipParentLines[i] = -1;
+    }
+    NSUInteger lastTipLayer = 0;  // Last layer with a tip alone on its line
+    for (GIBranch* branch in _branches) {
+      GINode* tipNode = branch.tipNode;
+      if (tipNode) {
+        GILine* tipLine = tipNode.primaryLine;
+        tipLines[(NSUInteger)tipLine.x] = YES;
+        NSArray* lineNodes = tipLine.nodes;  // Ends with the node the line joins if any
+        if ((lineNodes.count <= 2) && tipNode.parentCount) {
+          GINode* parentNode = [tipNode parentAtIndex:0];
+          NSUInteger layerIndex = tipNode.layer.index;
+          if ((parentNode.layer.index == layerIndex + 1) && (parentNode.primaryLine != tipLine) && ((lineNodes.count == 1) || (lineNodes[1] == parentNode))) {
+            tipParentLines[(NSUInteger)tipLine.x] = (int32_t)parentNode.primaryLine.x;
+            lastTipLayer = MAX(lastTipLayer, layerIndex);
+          }
+        }
+      }
+    }
+    uint8_t* raiseDistances = calloc(MAX(lineCount, 1), sizeof(uint8_t));  // Number of layers each line has been raised over to reach its position further down
+    for (NSUInteger i = 0; i < lineCount; ++i) {
+      linePositions[i] = -1.0f;
+    }
+    for (NSUInteger i = layerCount; i > 0; --i) {
+      NSUInteger first = offsets[i - 1];
+      NSUInteger count = offsets[i] - first;
+      NSArray* tipNodes = (i == 1) ? [(GILayer*)layers[0] nodes] : nil;  // The first layer keeps the gaps for the titles
+      float limit = FLT_MAX;
+      for (NSUInteger k = count; k > 0; --k) {
+        NSUInteger n = first + k - 1;
+        uint32_t line = lineIndexes[n];
+        float x = positions[n];
+        if (k > 1) {
+          // A line is only raised towards where it goes in the next few layers, so long lines keep stepping right where they are pushed instead of leaving a wide gap
+          float raised = MIN(linePositions[line], limit);
+          if ((raised > x) && (raiseDistances[line] < kStepLookAhead)) {
+            x = raised;
+            raiseDistances[line] += 1;
+          } else {
+            raiseDistances[line] = 0;
+          }
+          limit = x - (tipNodes ? (float)_CompactTipGap(tipNodes[k - 1]) : 1.0f);
+        } else {
+          raiseDistances[line] = 0;
+        }
+        furthestPositions[n] = x;
+        linePositions[line] = x;
+      }
+    }
+    free(raiseDistances);
+    BOOL* lineMoved = calloc(MAX(lineCount, 1), sizeof(BOOL));  // Whether the node of each line moved in the previous layer
+    NSUInteger lastChanged = NSNotFound;
+    for (NSUInteger i = 0; i < lineCount; ++i) {
+      linePositions[i] = -1.0f;
+    }
+    for (NSUInteger i = 0; i < layerCount; ++i) {
+      NSUInteger first = offsets[i];
+      NSUInteger count = offsets[i + 1] - first;
+      NSArray* tipNodes = (i == 0) ? [(GILayer*)layers[0] nodes] : nil;
+      float limit = FLT_MAX;  // Going from right to left, the furthest the node can go to stay before the next node, which is already in place
+      for (NSUInteger k = count; k > 0; --k) {
+        NSUInteger n = first + k - 1;
+        uint32_t line = lineIndexes[n];
+        float x = positions[n];
+        float furthest = MIN(furthestPositions[n], limit);
+        BOOL starting = (linePositions[line] < 0.0f);
+        BOOL nodeMoved = NO;
+        // Only lines starting at a tip are straightened, from the tip down to where they would have stepped anyway, so the steps further down the lines stay where they are
+        // A line starting below a merge is not moved either as the link from the merge would not be at 45 degrees
+        if ((k > 1) && (furthest > x) && (starting ? (tipNodes || tipLines[line]) : lineMoved[line])) {
+          float newX = MAX(x, MIN(furthest, starting ? furthest : linePositions[line] + 1.0f));  // Never left of the original position
+          if (newX != x) {
+            furthestPositions[n] = x;  // Keep the original position for the pass below
+            x = newX;
+            positions[n] = x;
+            changed[i] = YES;
+            moved[n] = YES;
+            nodeMoved = YES;
+          }
+        }
+        if (k > 1) {
+          limit = x - (tipNodes ? (float)_CompactTipGap(tipNodes[k - 1]) : 1.0f);
+        }
+        linePositions[line] = x;
+        lineMoved[line] = nodeMoved;
+      }
+      if (changed[i]) {
+        lastChanged = i;
+      }
+    }
+    // The furthest positions assume that the next nodes in the layers move right as well, which they may not do, so a moved node can end up far right
+    // of its line in the layer below: going up from the last layer that changed, moved nodes are brought back to at most one column right of their line below
+    // A tip alone on its line has nothing below to follow, so it moves right above its parent in the next layer if there is room for a straight link
+    // The tips of the first layer are spread apart for their titles, so lines would bend right below the first layer to close the gaps: going from left to right,
+    // the tips move right to their line or parent below as the gaps allow, and this is kept only if it leaves fewer bends and none steeper than 45 degrees
+    for (NSUInteger i = 0; i < lineCount; ++i) {
+      linePositions[i] = -1.0f;
+    }
+    for (NSUInteger i = MIN(MAX((lastChanged != NSNotFound) ? lastChanged : 0, lastTipLayer) + 2, layerCount); i > 0; --i) {
+      NSUInteger first = offsets[i - 1];
+      NSUInteger count = offsets[i] - first;
+      NSArray* tipNodes = (i == 1) ? [(GILayer*)layers[0] nodes] : nil;
+      float* belowPositions = NULL;  // Position of the line or parent of each node of the first layer in the layer below or -1 if none
+      if (tipNodes) {
+        belowPositions = malloc(MAX(count, 1) * sizeof(float));
+        for (NSUInteger k = 0; k < count; ++k) {
+          uint32_t line = lineIndexes[first + k];
+          belowPositions[k] = (linePositions[line] >= 0.0f) ? linePositions[line] : ((tipParentLines[line] >= 0) ? linePositions[tipParentLines[line]] : -1.0f);
+        }
+      }
+      float limit = FLT_MAX;
+      for (NSUInteger k = count; k > 0; --k) {
+        NSUInteger n = first + k - 1;
+        uint32_t line = lineIndexes[n];
+        float x = positions[n];
+        if (k > 1) {
+          float below = linePositions[line];
+          if (moved[n]) {
+            float cap = MIN(limit, (below >= 0.0f) ? below + 1.0f : FLT_MAX);
+            if (x > cap) {
+              x = MAX(cap, furthestPositions[n]);  // Never left of the original position
+              positions[n] = x;
+            }
+          }
+          if ((below < 0.0f) && (tipParentLines[line] >= 0)) {
+            float parentX = linePositions[tipParentLines[line]];
+            if ((parentX > x) && (parentX <= limit)) {
+              x = parentX;
+              positions[n] = x;
+              moved[n] = YES;
+              changed[i - 1] = YES;
+            }
+          }
+          limit = x - (tipNodes ? (float)_CompactTipGap(tipNodes[k - 1]) : 1.0f);
+        }
+        linePositions[line] = x;
+      }
+      if (tipNodes) {
+        NSUInteger oldBends = 0;
+        NSUInteger newBends = 0;
+        BOOL steep = NO;
+        float* candidates = malloc(MAX(count, 1) * sizeof(float));
+        float lastX = positions[first];
+        for (NSUInteger k = 1; k < count; ++k) {
+          NSUInteger n = first + k;
+          float below = belowPositions[k];
+          float x = MAX(MAX(positions[n], below), lastX + (float)_CompactTipGap(tipNodes[k]));
+          if (below >= 0.0f) {
+            oldBends += (positions[n] != below);
+            newBends += (x != below);
+            steep = steep || ((x > below + 1.0f) && (x > positions[n]));
+          }
+          candidates[k] = x;
+          lastX = x;
+        }
+        if (!steep && (newBends < oldBends)) {
+          for (NSUInteger k = 1; k < count; ++k) {
+            NSUInteger n = first + k;
+            if (candidates[k] != positions[n]) {
+              positions[n] = candidates[k];
+              moved[n] = YES;
+              changed[0] = YES;
+            }
+          }
+        }
+        free(candidates);
+        free(belowPositions);
+      }
+    }
+    for (NSUInteger i = 0; i < layerCount; ++i) {
+      if (changed[i]) {
+        NSArray* nodes = [(GILayer*)layers[i] nodes];
+        for (NSUInteger n = offsets[i], end = offsets[i + 1]; n < end; ++n) {
+          if (moved[n]) {
+            [(GINode*)nodes[n - offsets[i]] setX:positions[n]];
+          }
+        }
+      }
+    }
+    free(lineMoved);
+    free(tipParentLines);
+    free(tipLines);
+    free(moved);
+    free(changed);
+    free(linePositions);
+    free(furthestPositions);
+  }
+  free(lineIndexes);
+  free(positions);
+  free(offsets);
 
   for (GILine* line in _lines) {
     line.x = states[(NSUInteger)line.x].x;
