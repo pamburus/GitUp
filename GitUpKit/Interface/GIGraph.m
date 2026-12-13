@@ -224,6 +224,135 @@ static BOOL _IsWaitingOnlyForDeferred(GCHistoryCommit* commit, GILayer* layer, G
   return YES;
 }
 
+#define kDeferredLeavesMaxCount 64
+
+// Returns the number of layers the deferred branches originating from "commit" take once started: the longest path from one of its deferred children to
+// a leaf, plus one layer for each additional leaf as their tips start one per layer. "heights" and "leaves" cache the longest path from each deferred
+// commit to a leaf and the number of leaves it leads to (counted once per path, which can only overestimate).
+static NSUInteger _DeferredBranchesHeight(GCHistoryCommit* commit, BOOL* deferred, NSUInteger* heights, NSUInteger* leaves) {
+  BOOL found = NO;
+  for (GCHistoryCommit* child in commit.children) {
+    if (deferred[child.autoIncrementID]) {
+      found = YES;
+      break;
+    }
+  }
+  if (!found) {
+    return 0;
+  }
+  NSUInteger height = 0;
+  NSUInteger leafCount = 0;
+  GC_POINTER_LIST_ALLOCATE(stack, 32);
+  for (GCHistoryCommit* child in commit.children) {
+    if (!deferred[child.autoIncrementID]) {
+      continue;
+    }
+    GC_POINTER_LIST_APPEND(stack, (__bridge void*)(child));
+    while (GC_POINTER_LIST_COUNT(stack)) {
+      GCHistoryCommit* descendant = (__bridge GCHistoryCommit*)GC_POINTER_LIST_GET(stack, GC_POINTER_LIST_COUNT(stack) - 1);
+      if (heights[descendant.autoIncrementID]) {
+        GC_POINTER_LIST_POP(stack);
+        continue;
+      }
+      NSUInteger maxHeight = 0;
+      NSUInteger sum = descendant.leaf ? 1 : 0;
+      BOOL pending = NO;
+      for (GCHistoryCommit* grandChild in descendant.children) {  // Children of deferred commits are deferred too
+        NSUInteger childHeight = heights[grandChild.autoIncrementID];
+        if (childHeight == 0) {
+          GC_POINTER_LIST_APPEND(stack, (__bridge void*)(grandChild));
+          pending = YES;
+        } else {
+          maxHeight = MAX(maxHeight, childHeight);
+          sum += leaves[grandChild.autoIncrementID];
+        }
+      }
+      if (!pending) {
+        heights[descendant.autoIncrementID] = maxHeight + 1;
+        leaves[descendant.autoIncrementID] = MIN(sum, kDeferredLeavesMaxCount);
+        GC_POINTER_LIST_POP(stack);
+      }
+    }
+    height = MAX(height, heights[child.autoIncrementID]);
+    leafCount += leaves[child.autoIncrementID];
+  }
+  GC_POINTER_LIST_FREE(stack);
+  return leafCount ? height + MIN(leafCount, kDeferredLeavesMaxCount) - 1 : 0;
+}
+
+// Returns YES if the deferred branches originating from "commit" only lead back to it: if one of their commits had another parent, which is neither
+// "commit" nor one of these commits, its line would leave the deferred branches to reach that parent, crossing the lines next to them.
+// "marks" records the commit (as its ID plus two) whose deferred branches each commit was last visited for.
+static BOOL _DeferredBranchesLeadOnlyTo(GCHistoryCommit* commit, BOOL* deferred, NSUInteger* marks) {
+  NSUInteger mark = commit.autoIncrementID + 2;
+  GC_POINTER_LIST_ALLOCATE(visited, 32);
+  GC_POINTER_LIST_ALLOCATE(stack, 32);
+  for (GCHistoryCommit* child in commit.children) {
+    if (deferred[child.autoIncrementID] && (marks[child.autoIncrementID] != mark)) {
+      marks[child.autoIncrementID] = mark;
+      GC_POINTER_LIST_APPEND(stack, (__bridge void*)(child));
+    }
+  }
+  while (GC_POINTER_LIST_COUNT(stack)) {
+    GCHistoryCommit* descendant = (__bridge GCHistoryCommit*)GC_POINTER_LIST_POP(stack);
+    GC_POINTER_LIST_APPEND(visited, (__bridge void*)(descendant));
+    for (GCHistoryCommit* child in descendant.children) {  // Children of deferred commits are deferred too
+      if (marks[child.autoIncrementID] != mark) {
+        marks[child.autoIncrementID] = mark;
+        GC_POINTER_LIST_APPEND(stack, (__bridge void*)(child));
+      }
+    }
+  }
+  BOOL result = YES;
+  GC_POINTER_LIST_FOR_LOOP(visited, GCHistoryCommit*, descendant) {
+    for (GCHistoryCommit* parent in descendant.parents) {
+      if ((parent != commit) && (marks[parent.autoIncrementID] != mark)) {
+        result = NO;
+        break;
+      }
+    }
+    if (!result) {
+      break;
+    }
+  }
+  GC_POINTER_LIST_FREE(stack);
+  GC_POINTER_LIST_FREE(visited);
+  return result;
+}
+
+// Walks up from the non-deferred child "child" of a commit with deferred branches along the line leading to it, at most "distance" commits, and returns
+// the commit reached, or nil if the line does not lead straight to the commit. The deferred branches can start next to that line from there on without
+// crossing other lines, as long as no other line joins or leaves it: the walk stops at merges, at commits with other non-deferred children and at tips.
+static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger distance, BOOL* deferred, GCOrderedSet* tips, NSUInteger* reached, NSMutableSet* walked) {
+  if ((child.parents.count != 1) || [tips containsObject:child]) {
+    return nil;
+  }
+  GCHistoryCommit* commit = child;
+  NSUInteger count = 1;
+  [walked addObject:child];
+  while (count < distance) {
+    GCHistoryCommit* next = nil;
+    for (GCHistoryCommit* grandChild in commit.children) {
+      if (deferred[grandChild.autoIncrementID]) {
+        continue;
+      }
+      if (next) {
+        next = nil;
+        break;
+      }
+      next = grandChild;
+    }
+    if (!next || (next.parents.count != 1) || [tips containsObject:next]) {
+      break;
+    }
+    commit = next;
+    [walked addObject:commit];
+    ++count;
+  }
+  *reached = count;
+  return commit;
+}
+
 - (void)_generateGraph {
   NSTimeInterval staleTime = [NSDate timeIntervalSinceReferenceDate] - kGIGraphStaleBranchInterval;
   GCOrderedSet* tips = [[GCOrderedSet alloc] init];
@@ -452,6 +581,71 @@ static BOOL _IsWaitingOnlyForDeferred(GCHistoryCommit* commit, GILayer* layer, G
     started = calloc(_history.nextAutoIncrementID, sizeof(BOOL));
   }
 
+  // In the compact layout, the deferred branches of a commit start early enough to end right above it instead of once the lines leading to the commit
+  // reach it, so that they run next to these lines rather than below them, which would make the graph taller: they start once each of these lines
+  // reaches the commit as many commits above it as the deferred branches take layers (see _FindEarlyStartCommit()), or as close as possible
+  BOOL compact = (_options & kGIGraphOption_CompactLayout) != 0;
+  NSMapTable* earlyStartGroups = nil;  // Commits starting the deferred branches of commits (groups) early, mapped to these groups
+  NSMapTable* earlyStartCounts = nil;  // Number of lines of each group which still have to reach the commit from which its deferred branches start early
+  NSMapTable* earlyStartChains = nil;  // Commits on the lines leading to each group from where its deferred branches start early
+  if (deferred && compact) {
+    earlyStartGroups = [NSMapTable strongToStrongObjectsMapTable];
+    earlyStartCounts = [NSMapTable strongToStrongObjectsMapTable];
+    earlyStartChains = [NSMapTable strongToStrongObjectsMapTable];
+    NSUInteger* heights = calloc(_history.nextAutoIncrementID, sizeof(NSUInteger));
+    NSUInteger* leaves = calloc(_history.nextAutoIncrementID, sizeof(NSUInteger));
+    NSUInteger* marks = calloc(_history.nextAutoIncrementID, sizeof(NSUInteger));
+    NSMutableArray* startCommits = [[NSMutableArray alloc] init];
+    GC_POINTER_LIST_ALLOCATE(groupList, 32);  // Commits with deferred branches, found from the deferred commits as they are comparatively few
+    for (GCHistoryCommit* commit in _history.allCommits) {
+      if (!deferred[commit.autoIncrementID]) {
+        continue;
+      }
+      for (GCHistoryCommit* parent in commit.parents) {
+        if (!deferred[parent.autoIncrementID] && !marks[parent.autoIncrementID]) {
+          marks[parent.autoIncrementID] = 1;  // Never a valid mark of _DeferredBranchesLeadOnlyTo() for a commit with deferred children
+          GC_POINTER_LIST_APPEND(groupList, (__bridge void*)(parent));
+        }
+      }
+    }
+    GC_POINTER_LIST_FOR_LOOP(groupList, GCHistoryCommit*, commit) {
+      NSUInteger height = _DeferredBranchesHeight(commit, deferred, heights, leaves);
+      if ((height == 0) || !_DeferredBranchesLeadOnlyTo(commit, deferred, marks)) {
+        continue;
+      }
+      [startCommits removeAllObjects];
+      NSMutableSet* walked = [[NSMutableSet alloc] init];
+      for (GCHistoryCommit* child in commit.children) {
+        if (deferred[child.autoIncrementID]) {
+          continue;
+        }
+        // The other lines reaching the commit end there like the deferred branches, so they cannot cross them
+        NSUInteger reached = 0;
+        GCHistoryCommit* startCommit = _FindEarlyStartCommit(child, height, deferred, tips, &reached, walked);
+        if (startCommit && (reached >= 2)) {  // Not worth it if the line only leads straight to the commit from right above it
+          [startCommits addObject:startCommit];
+        }
+      }
+      if (startCommits.count == 0) {
+        continue;
+      }
+      for (GCHistoryCommit* startCommit in startCommits) {
+        NSMutableArray* groups = [earlyStartGroups objectForKey:startCommit];
+        if (!groups) {
+          groups = [[NSMutableArray alloc] init];
+          [earlyStartGroups setObject:groups forKey:startCommit];
+        }
+        [groups addObject:commit];
+      }
+      [earlyStartCounts setObject:@(startCommits.count) forKey:commit];
+      [earlyStartChains setObject:walked forKey:commit];
+    }
+    GC_POINTER_LIST_FREE(groupList);
+    free(heights);
+    free(leaves);
+    free(marks);
+  }
+
   // Adds a tip to a layer at an index (appended if NSNotFound) as the first node of the main line of a new branch
   void (^addTip)(GCHistoryCommit*, GILayer*, NSUInteger) = ^(GCHistoryCommit* commit, GILayer* layer, NSUInteger index) {
     // Create new branch
@@ -503,11 +697,14 @@ static BOOL _IsWaitingOnlyForDeferred(GCHistoryCommit* commit, GILayer* layer, G
   // lines waiting for the commit, so that they form a staircase going down to the right with the labels over free space
   NSMutableArray* pendingTips = deferred ? [[NSMutableArray alloc] init] : nil;  // Pairs of tip and group, in starting order
   NSMapTable* tipAnchors = deferred ? [NSMapTable strongToStrongObjectsMapTable] : nil;  // Line after which to start the next tip of each group
+  NSMapTable* tipGroups = earlyStartChains ? [NSMapTable strongToStrongObjectsMapTable] : nil;  // Group of the line of each tip started
   void (^startPendingTip)(GILayer*, NSUInteger) = ^(GILayer* layer, NSUInteger index) {
     NSArray* pair = pendingTips.firstObject;
     [pendingTips removeObjectAtIndex:0];
     addTip(pair[0], layer, index);
-    [tipAnchors setObject:[(GINode*)layer.nodes[index] primaryLine] forKey:pair[1]];
+    GILine* line = [(GINode*)layer.nodes[index] primaryLine];
+    [tipAnchors setObject:line forKey:pair[1]];
+    [tipGroups setObject:pair[1] forKey:line];
   };
 
   // Queues the tips of the deferred branches leading to "commit" (in descending chronological order) in "group", unless already started
@@ -545,7 +742,6 @@ static BOOL _IsWaitingOnlyForDeferred(GCHistoryCommit* commit, GILayer* layer, G
   [_layers addObject:layer];
 
   // Add next layers following commit parent hierarchy
-  BOOL compact = (_options & kGIGraphOption_CompactLayout) != 0;
   GILayer* previousLayer = layer;
   while (1) {
     @autoreleasepool {
@@ -594,6 +790,25 @@ static BOOL _IsWaitingOnlyForDeferred(GCHistoryCommit* commit, GILayer* layer, G
         [_nodes addObject:node];
         [layer addNode:node];
         [line addNode:node];
+
+        // If the commit is the last one starting the deferred branches of a commit early to be placed, queue them to start next to its line
+        if (ready && earlyStartGroups) {
+          for (GCHistoryCommit* group in [earlyStartGroups objectForKey:commit]) {
+            NSUInteger count = [[earlyStartCounts objectForKey:group] unsignedIntegerValue] - 1;
+            [earlyStartCounts setObject:@(count) forKey:group];
+            if (count) {
+              continue;
+            }
+            for (GCHistoryCommit* child in group.children) {
+              if (deferred[child.autoIncrementID] && !started[child.autoIncrementID]) {
+                startDeferredBranches(child, group);
+              }
+            }
+            if (![tipAnchors objectForKey:group]) {
+              [tipAnchors setObject:line forKey:group];
+            }
+          }
+        }
 
         // If the commit only waits for deferred children, queue their branches to start right next to it: waiting for its other children first keeps
         // these branches short, close to the commit instead of along all the lines waiting for it
@@ -680,6 +895,18 @@ static BOOL _IsWaitingOnlyForDeferred(GCHistoryCommit* commit, GILayer* layer, G
             if ((node.primaryLine == anchor) || (node.dummy && (node.commit == group))) {
               index = i;
               break;
+            }
+          }
+          // If the deferred branches of the group start early, they also start to the right of the deferred branches originating from commits further up
+          // the line they start next to, as these end first
+          NSSet* chain = (index != NSNotFound) ? [earlyStartChains objectForKey:group] : nil;
+          if (chain) {
+            while (index < nodes.count) {
+              id otherGroup = [tipGroups objectForKey:[(GINode*)nodes[index] primaryLine]];
+              if (!otherGroup || ![chain containsObject:otherGroup]) {
+                break;
+              }
+              ++index;
             }
           }
           if ((index != NSNotFound) || !placed) {
