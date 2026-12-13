@@ -603,32 +603,114 @@ static BOOL _IsReachedLater(GCHistoryCommit* commit, NSUInteger index, GILayer* 
   GC_POINTER_LIST_FREE(skipList);
 }
 
+#define kStepLookAhead 12
+
+// Branch main lines keep a gap from the main line of the previous branch but not from the temporary lines in between
+static inline CGFloat _MinimumNodeX(BOOL mainLine, CGFloat lastX, CGFloat lastMainX) {
+  return mainLine ? MAX(lastX + 1, lastMainX + 2) : lastX + 1;
+}
+
 - (void)_computeNodePositions {
+  // Looking up the main line of each branch once is much faster than calling -isBranchMainLine for each node
+  CFMutableSetRef mainLines = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
+  for (GIBranch* branch in _branches) {
+    GILine* mainLine = branch.mainLine;
+    if (mainLine) {
+      CFSetAddValue(mainLines, (__bridge const void*)mainLine);
+    }
+  }
+
+  // Start with the smallest position each node can have in its layer
+  for (GILayer* layer in self.layers) {
+    CGFloat lastX = 0.0;
+    CGFloat lastMainX = 0.0;
+    NSUInteger index = 0;
+    for (GINode* node in layer.nodes) {
+      if (index) {
+        BOOL mainLine = CFSetContainsValue(mainLines, (__bridge const void*)node.primaryLine);
+        lastX = _MinimumNodeX(mainLine, lastX, lastMainX);
+        if (mainLine) {
+          lastMainX = lastX;
+        }
+      }
+      node.x = lastX;
+      ++index;
+    }
+  }
+
+  // Replace each node position with the largest smallest position of the next nodes on its line, so a line only steps left if it can stay there for a while,
+  // or with an infinite position if the line has no commits in this layer or the next ones, so lines that only connect distant commits stay straight
+  NSUInteger bufferSize = 0;
+  CGFloat* buffer = NULL;
+  BOOL* dummies = NULL;
+  for (GILine* line in _lines) {
+    NSArray* lineNodes = line.nodes;
+    NSUInteger lineCount = lineNodes.count;
+    if (lineCount > bufferSize) {
+      bufferSize = MAX(lineCount, 2 * bufferSize);
+      buffer = realloc(buffer, bufferSize * sizeof(CGFloat));
+      dummies = realloc(dummies, bufferSize * sizeof(BOOL));
+    }
+    NSUInteger j = 0;
+    for (GINode* node in lineNodes) {
+      buffer[j] = node.x;
+      dummies[j] = node.dummy || (j == lineCount - 1);  // The last node is on the parent line
+      ++j;
+    }
+    j = 0;
+    for (GINode* node in lineNodes) {
+      if (node.primaryLine == line) {
+        CGFloat x = 0.0;
+        BOOL dummy = dummies[j];
+        for (NSUInteger k = j + 1; (k < lineCount) && (k <= j + kStepLookAhead); ++k) {
+          x = MAX(x, buffer[k]);
+          dummy = dummy && dummies[k];
+        }
+        node.x = dummy ? CGFLOAT_MAX : x;
+      }
+      ++j;
+    }
+  }
+  free(dummies);
+  free(buffer);
+
   CGFloat maxX = 0.0;
   for (CFIndex i = 0, count = self.layers.count; i < count; ++i) {
     GILayer* layer = self.layers[i];
 
     CGFloat lastX = 0.0;
+    CGFloat lastMainX = 0.0;
     NSUInteger index = 0;
     for (GINode* node in layer.nodes) {
       if (index) {
-        CGFloat x = node.primaryLine.x;
-        if (node.primaryLine.branchMainLine) {
-          lastX += 2;
-        }
-        if (x <= lastX) {
-          x = lastX + 1;
+        GILine* line = node.primaryLine;
+        BOOL mainLine = CFSetContainsValue(mainLines, (__bridge const void*)line);
+        CGFloat minX = _MinimumNodeX(mainLine, lastX, lastMainX);
+        CGFloat x = line.x;
+        if (x <= minX) {
+          x = minX;
+        } else {
+          // Step a pushed line back left by one column (a 45 degree segment) once there is room, unless the next layers would push it right again
+          if (node.x <= x - 1) {
+            x -= 1;
+          }
         }
         node.x = x;
-        node.primaryLine.x = x;
+        line.x = x;
         maxX = MAX(x, maxX);
         lastX = x;
+        if (mainLine) {
+          lastMainX = x;
+        }
+      } else {
+        node.x = 0.0;  // Replace the look-ahead value from above
       }
       ++index;
     }
 
     layer.y = layer.index;
   }
+  CFRelease(mainLines);
   _size = CGSizeMake(maxX, self.layers.count - 1);
 }
 
