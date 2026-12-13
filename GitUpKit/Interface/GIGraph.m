@@ -589,12 +589,34 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
 
 #define kStepLookAhead 12
 
-// Branch main lines keep a gap from the previous node, or with the compact layout from the main line of the previous branch but not from the temporary lines in between
-static inline CGFloat _MinimumNodeX(BOOL compact, BOOL mainLine, CGFloat lastX, CGFloat lastMainX) {
-  if (!mainLine) {
-    return lastX + 1;
+// Branch main lines keep a gap from the previous node for their titles, except with the compact layout where "gap" is the distance between nodes
+static inline CGFloat _MinimumNodeX(BOOL compact, BOOL mainLine, CGFloat lastX, CGFloat gap) {
+  return (mainLine && !compact) ? lastX + 3 : lastX + gap;
+}
+
+// Returns the distance from the previous tip for the tip node of a branch with the compact layout: compact titles are drawn at 45 degrees with their lines
+// stacked upwards and only take the room left by the title to their right, so a title one column to the right starts 21 points (30 points of column spacing
+// rotated) further down and must have its top line below the first line of the title to its left, as lines are about 13 points apart
+static CGFloat _CompactTipGap(GINode* node) {
+  GIBranch* branch = node.primaryLine.branch;
+  if (branch.tipNode != node) {
+    return 1.0;
   }
-  return compact ? MAX(lastX + 1, lastMainX + 2) : lastX + 3;
+  // Count the lines of the title as GIGraphView shows them: local branches with their upstreams, other remote branches and tags (ignoring hidden branch names)
+  NSUInteger count = branch.localBranches.count + branch.tags.count;
+  NSMutableSet* upstreamNames = [NSMutableSet set];
+  for (GCHistoryLocalBranch* localBranch in branch.localBranches) {
+    NSString* upstreamName = localBranch.upstream.fullName;
+    if (upstreamName) {
+      [upstreamNames addObject:upstreamName];
+    }
+  }
+  for (GCHistoryRemoteBranch* remoteBranch in branch.remoteBranches) {
+    if (![upstreamNames containsObject:remoteBranch.fullName]) {
+      ++count;
+    }
+  }
+  return count > 1 ? ceil(((count - 1) * 13.2 + 14.0) / (30.0 * M_SQRT1_2)) : 1.0;
 }
 
 - (void)_computeNodePositions {
@@ -627,15 +649,11 @@ static inline CGFloat _MinimumNodeX(BOOL compact, BOOL mainLine, CGFloat lastX, 
   // This is done by going up the layers as going along the lines would be slow because their nodes are spread in memory
   for (GILayer* layer in (compact ? self.layers.reverseObjectEnumerator : nil)) {
     CGFloat lastX = 0.0;
-    CGFloat lastMainX = 0.0;
     NSUInteger index = 0;
     for (GINode* node in layer.nodes) {
       LineState* state = &states[(NSUInteger)node.primaryLine.x];
       if (index) {
-        lastX = _MinimumNodeX(compact, state->mainLine, lastX, lastMainX);
-        if (state->mainLine) {
-          lastMainX = lastX;
-        }
+        lastX = _MinimumNodeX(compact, state->mainLine, lastX, (compact && !layer.index) ? _CompactTipGap(node) : 1.0);
       }
       BOOL dummy = node.dummy;
       if (dummy && ((state->commitDistance == 0) || (state->commitDistance > kStepLookAhead))) {
@@ -664,12 +682,11 @@ static inline CGFloat _MinimumNodeX(BOOL compact, BOOL mainLine, CGFloat lastX, 
     GILayer* layer = self.layers[i];
 
     CGFloat lastX = 0.0;
-    CGFloat lastMainX = 0.0;
     NSUInteger index = 0;
     for (GINode* node in layer.nodes) {
       if (index) {
         LineState* state = &states[(NSUInteger)node.primaryLine.x];
-        CGFloat minX = _MinimumNodeX(compact, state->mainLine, lastX, lastMainX);
+        CGFloat minX = _MinimumNodeX(compact, state->mainLine, lastX, (compact && !i) ? _CompactTipGap(node) : 1.0);
         CGFloat x = state->x;
         if (x <= minX) {
           x = minX;
@@ -687,9 +704,6 @@ static inline CGFloat _MinimumNodeX(BOOL compact, BOOL mainLine, CGFloat lastX, 
         }
         maxX = MAX(x, maxX);
         lastX = x;
-        if (state->mainLine) {
-          lastMainX = x;
-        }
       } else {
         node.x = 0.0;  // Replace the look-ahead value from above
       }

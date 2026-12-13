@@ -90,6 +90,8 @@
 
 NSString* const GIGraphViewUserDefaultKey_ThinSecondParentLinks = @"GIGraphViewUserDefaultKey_ThinSecondParentLinks";
 
+static CGSize _CompactBranchTitlesExtent(NSArray* branches, NSSet* hiddenBranchNames, NSUInteger generation);
+
 static const void* _associatedObjectDataKey = &_associatedObjectDataKey;
 static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 
@@ -221,6 +223,11 @@ static const void* _associatedTitleLayoutKey = &_associatedTitleLayoutKey;
 
 - (void)_updateView {
   _minSize = NSMakeSize(CONVERT_X(_graph.size.width + 1) + kSelectedLabelMaxWidth, CONVERT_Y(_graph.size.height + 1) + kTitleSpacing);
+  if (_graph.options & kGIGraphOption_CompactLayout) {
+    // Compact titles are not limited to a fixed width
+    CGSize extent = _CompactBranchTitlesExtent(_graph.branches, _hiddenBranchNames, _titleLayoutGeneration);
+    _minSize = NSMakeSize(MAX(_minSize.width, CONVERT_X(0) + extent.width + 12), CONVERT_Y(_graph.size.height) + MAX(extent.height + 12, kSpacingY));
+  }
   [self resizeWithOldSuperviewSize:NSZeroSize];
   [self setNeedsDisplay:YES];
 }
@@ -1163,7 +1170,8 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
 }
 
 // Lays out the title of the branch without the hidden branch names and returns it retained, with a NULL frame if the title is empty
-static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* color, NSSet* hiddenBranchNames) {
+// Compact titles show each local branch and its upstream on one line, leave out the remote branches already shown as upstreams and have no separators
+static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* color, NSSet* hiddenBranchNames, BOOL compact) {
   // Cache common format for multiline string
   static NSMutableDictionary* multilineTitleAttributes = nil;
   if (multilineTitleAttributes == nil) {
@@ -1190,31 +1198,37 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
   NSMutableAttributedString* multilineTitle = [[NSMutableAttributedString alloc] initWithString:@""];
   [multilineTitle beginEditing];
 
+  NSMutableSet* displayedUpstreamNames = compact ? [NSMutableSet set] : nil;
   for (GCHistoryLocalBranch* localBranch in branch.localBranches) {
     if ([hiddenBranchNames containsObject:localBranch.fullName]) {
       continue;
     }
     NSString* branchName = localBranch.name;
+    GCBranch* upstream = localBranch.upstream;
     NSRange branchNameRange = NSMakeRange(multilineTitle.length, branchName.length);
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"%@\n", branchName], multilineTitleAttributes);
+    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(compact && upstream ? @"%@ → " : @"%@\n"), branchName], multilineTitleAttributes);
     [multilineTitle addAttribute:NSFontAttributeName value:(id)boldFont range:branchNameRange];
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
 
-    GCBranch* upstream = localBranch.upstream;
     if (upstream) {
-      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:@"⬅ %@\n", upstream.name], multilineTitleAttributes);
+      if (compact) {
+        [displayedUpstreamNames addObject:upstream.fullName];
+      }
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, [NSString stringWithFormat:(compact ? @"%@\n" : @"⬅ %@\n"), upstream.name], multilineTitleAttributes);
 
       NSString* upstreamName = [upstream isKindOfClass:GCRemoteBranch.class] ? [(GCRemoteBranch*)upstream branchName] : upstream.name;
       NSRange upstreamNameRange = NSMakeRange(multilineTitle.length - upstreamName.length - 1, upstreamName.length);  // -1 to exclude '\n'
       [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:upstreamNameRange];
     }
 
-    _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    if (!compact) {
+      _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
+    }
   }
 
   BOOL hasRemoteBranches = NO;
   for (GCHistoryRemoteBranch* remoteBranch in branch.remoteBranches) {
-    if ([hiddenBranchNames containsObject:remoteBranch.fullName]) {
+    if ([hiddenBranchNames containsObject:remoteBranch.fullName] || [displayedUpstreamNames containsObject:remoteBranch.fullName]) {
       continue;
     }
     hasRemoteBranches = YES;
@@ -1225,7 +1239,7 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:branchNameRange];
   }
 
-  if (hasRemoteBranches) {
+  if (hasRemoteBranches && !compact) {
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
@@ -1237,7 +1251,7 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
     [multilineTitle addAttribute:NSForegroundColorAttributeName value:darkColor range:tagNameRange];
   }
 
-  if (branch.tags.count) {
+  if (branch.tags.count && !compact) {
     _AppendAttributedString((CFMutableAttributedStringRef)multilineTitle, @"\n", nil);
   }
 
@@ -1269,10 +1283,10 @@ static GIBranchTitleLayout* _CreateBranchTitleLayout(GIBranch* branch, NSColor* 
 }
 
 // Returns the layout of the title of the branch, cached until the generation changes
-static GIBranchTitleLayout* _BranchTitleLayout(GIBranch* branch, NSColor* color, NSSet* hiddenBranchNames, NSUInteger generation) {
+static GIBranchTitleLayout* _BranchTitleLayout(GIBranch* branch, NSColor* color, NSSet* hiddenBranchNames, BOOL compact, NSUInteger generation) {
   GIBranchTitleLayout* layout = objc_getAssociatedObject(branch, _associatedTitleLayoutKey);
   if (!layout || (layout.generation != generation)) {
-    layout = _CreateBranchTitleLayout(branch, color, hiddenBranchNames);
+    layout = _CreateBranchTitleLayout(branch, color, hiddenBranchNames, compact);
     layout.generation = generation;
     objc_setAssociatedObject(branch, _associatedTitleLayoutKey, layout, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [layout release];
@@ -1401,6 +1415,91 @@ static void _DrawBranchTitle(CGContextRef context, CGFloat x, CGFloat y, CGPoint
     // Remember top-left title coordinates to limit drawing area for the left branch
     *previousBranchCorner = _BranchTitleCorner(x, y, size);
   }
+}
+
+// Returns the origin of a line of a title relative to the position of its tip node in the rotated context
+static CGPoint _BranchTitleLineOrigin(CTFrameRef frame, CFIndex index, CGRect textRect) {
+  CGPoint origin;
+  CTFrameGetLineOrigins(frame, CFRangeMake(index, 1), &origin);
+  origin.x += textRect.origin.x + origin.y;
+  origin.y += textRect.origin.y;
+  return origin;
+}
+
+// Draws a compact title at (x, y), or only reserves its space if "draw" is NO. As all titles have the same rotation, each line is compared in the unrotated space
+// to the lines of the titles to its right in "previousRows" (bounds as NSValue) and only shortened where it would overlap one of them, then added to "previousRows"
+static void _DrawCompactBranchTitle(CGContextRef context, CGFloat x, CGFloat y, NSMutableArray* previousRows, GIBranchTitleLayout* layout, BOOL draw) {
+  CTFrameRef frame = layout.frame;
+  if (frame == NULL) {
+    return;
+  }
+  CGRect textRect = layout.textRect;
+  CGFloat radians = 45.0 / 180.0 * M_PI;
+  CGPoint titleOrigin = CGPointApplyAffineTransform(CGPointMake(x, y), CGAffineTransformMakeRotation(-radians));
+  NSUInteger previousCount = previousRows.count;  // Lines of the same title never limit each other
+  if (draw) {
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, x, y);
+    CGContextRotateCTM(context, radians);
+  }
+
+  CFArrayRef lines = CTFrameGetLines(frame);
+  for (CFIndex i = 0, count = CFArrayGetCount(lines); i < count; ++i) {
+    CTLineRef line = CFArrayGetValueAtIndex(lines, i);
+    CGPoint origin = _BranchTitleLineOrigin(frame, i, textRect);
+    CGFloat lineWidth = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    CGRect rowBounds = CGRectOffset(CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds), titleOrigin.x + origin.x, titleOrigin.y + origin.y);
+    CGFloat maxWidth = CGFLOAT_MAX;
+    for (NSUInteger j = 0; j < previousCount; ++j) {
+      CGRect row = [previousRows[j] rectValue];
+      if ((CGRectGetMaxY(rowBounds) + 1.0 > CGRectGetMinY(row)) && (CGRectGetMinY(rowBounds) - 1.0 < CGRectGetMaxY(row)) && (CGRectGetMaxX(row) > CGRectGetMinX(rowBounds))) {
+        maxWidth = MIN(maxWidth, MAX(CGRectGetMinX(row) - titleOrigin.x - origin.x - 2.0, 0.0));
+      }
+    }
+    if (draw && (maxWidth > 0.0)) {
+      CGContextSetTextPosition(context, origin.x, origin.y);
+      if (lineWidth <= maxWidth) {
+        CTLineDraw(line, context);
+      } else {
+        CTLineRef truncatedLine = CTLineCreateTruncatedLine(line, maxWidth, kCTLineTruncationEnd, layout.ellipsisToken);
+        if (truncatedLine) {
+          CTLineDraw(truncatedLine, context);
+          CFRelease(truncatedLine);
+        }
+      }
+    }
+    if (maxWidth > 0.0) {
+      rowBounds.size.width = MIN(rowBounds.size.width, maxWidth);
+      [previousRows addObject:[NSValue valueWithRect:NSRectFromCGRect(rowBounds)]];
+    }
+  }
+
+  if (draw) {
+    CGContextRestoreGState(context);
+  }
+}
+
+// Returns how far compact titles extend above and to the right of their tip nodes, so the view can show them in full
+static CGSize _CompactBranchTitlesExtent(NSArray* branches, NSSet* hiddenBranchNames, NSUInteger generation) {
+  CGSize extent = CGSizeZero;
+  for (GIBranch* branch in branches) {
+    GINode* node = branch.tipNode;
+    GIBranchTitleLayout* layout = _BranchTitleLayout(branch, node.primaryLine.color, hiddenBranchNames, YES, generation);
+    CTFrameRef frame = layout.frame;
+    if (frame == NULL) {
+      continue;
+    }
+    CFArrayRef lines = CTFrameGetLines(frame);
+    for (CFIndex i = 0, count = CFArrayGetCount(lines); i < count; ++i) {
+      CGPoint origin = _BranchTitleLineOrigin(frame, i, layout.textRect);
+      CGRect bounds = CTLineGetBoundsWithOptions(CFArrayGetValueAtIndex(lines, i), kCTLineBoundsUseGlyphPathBounds);
+      CGFloat top = (origin.x + origin.y + CGRectGetMaxX(bounds) + CGRectGetMaxY(bounds)) * sqrt(0.5);  // Rotated by 45 degrees
+      CGFloat right = (origin.x - origin.y + CGRectGetMaxX(bounds) - CGRectGetMinY(bounds)) * sqrt(0.5);
+      extent.height = MAX(extent.height, top - node.layer.y * kSpacingY);
+      extent.width = MAX(extent.width, node.x * kSpacingX + right);
+    }
+  }
+  return CGSizeMake(ceil(extent.width), ceil(extent.height));
 }
 
 static void _DrawNodeLabels(CGContextRef context, CGFloat x, CGFloat y, GINode* node, NSDictionary* tagAttributes, NSDictionary* branchAttributes, NSSet* hiddenBranchNames) {
@@ -2003,14 +2102,22 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   // Draw branch titles in reverse order
   if (startIndex == 0) {
     // Avoid overlapping by remembering coordinates of the previous title corner
+    // or for compact layouts the bounds of the lines of the previous titles
     CGPoint previousBranchCorner = CGPointMake(CGFLOAT_MAX, 0.0);
+    BOOL compact = (_graph.options & kGIGraphOption_CompactLayout) != 0;
+    NSMutableArray* previousRows = compact ? [[NSMutableArray alloc] init] : nil;
     for (GIBranch* branch in _graph.branches.reverseObjectEnumerator) {
       GINode* node = branch.tipNode;
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
-      GIBranchTitleLayout* titleLayout = _BranchTitleLayout(branch, node.primaryLine.color, _hiddenBranchNames, _titleLayoutGeneration);
-      _DrawBranchTitle(context, x, y, &previousBranchCorner, titleLayout, node.primaryLine.color, dirtyRect);
+      GIBranchTitleLayout* titleLayout = _BranchTitleLayout(branch, node.primaryLine.color, _hiddenBranchNames, compact, _titleLayoutGeneration);
+      if (compact) {
+        _DrawCompactBranchTitle(context, x, y, previousRows, titleLayout, _BranchTitleIntersectsRect(x, y, titleLayout.textRect, dirtyRect));
+      } else {
+        _DrawBranchTitle(context, x, y, &previousBranchCorner, titleLayout, node.primaryLine.color, dirtyRect);
+      }
     }
+    [previousRows release];
   }
 
   // Draw selected node if any
