@@ -43,7 +43,10 @@
 #define kSubNodeDiameter 8
 #define kBranchRingRadius 6
 #define kThickBranchRingRadius 7
+#define kThickDotBranchRingRadius 6
 #define kBranchRingWidth 1
+#define kRingedSubNodeStrokeWidth 1
+#define kRingedSubNodeFillAlpha 0.5
 
 #define kEpsilon 0.001
 #define kLineCornerSize 6
@@ -700,27 +703,45 @@ static GINode* _FirstRealNode(GILine* line) {
   return nil;
 }
 
+// Merge, fork and virtual tip end nodes are drawn as circles, the other ones as dots
+static BOOL _IsCircleNode(GINode* node) {
+  return (node.commit.children.count > 1) || (node.commit.parents.count > 1) || (node.primaryLine.virtual && (node == _FirstRealNode(node.primaryLine)));
+}
+
 // Nodes of thin lines are drawn like the ones of the lines which are not the main line of their branch
-// A ringed node has no line around it, so a plain node of a main line is filled with the line color instead of white
-static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thin, BOOL ringed) {
+// A ringed plain node has no line around it, so on a thin line it is drawn half transparent with a 1 pt outline of its line color,
+// and on a thick line as its usual white dot on a disk as wide as the line
+// In dark mode, a ringed merge or fork node off the main line is outlined in the line color, as dark gray hardly shows there
+static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thin, BOOL ringed, BOOL dark) {
   BOOL onBranchMainLine = node.primaryLine.branchMainLine && !thin;
-  NSUInteger childrenCount = node.commit.children.count;
-  NSUInteger parentCount = node.commit.parents.count;
-  BOOL terminatesVirtualTip = node.primaryLine.virtual && (node == _FirstRealNode(node.primaryLine));
-  if ((childrenCount > 1) || (parentCount > 1) || terminatesVirtualTip) {
-    CGColorRef color = onBranchMainLine ? node.primaryLine.color.CGColor : [[NSColor darkGrayColor] CGColor];
+  if (_IsCircleNode(node)) {
+    CGColorRef color = (onBranchMainLine || (ringed && dark)) ? node.primaryLine.color.CGColor : [[NSColor darkGrayColor] CGColor];
     CGFloat diameter = onBranchMainLine ? kMainLineNodeLargeDiameter : kSubNodeDiameter;
     diameter -= 1;  // TODO: Why is this needed?
     CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
     CGContextFillEllipseInRect(context, CGRectMake(x - diameter / 2, y - diameter / 2, diameter, diameter));
     CGContextSetStrokeColorWithColor(context, color);
     CGContextStrokeEllipseInRect(context, CGRectMake(x - diameter / 2, y - diameter / 2, diameter, diameter));
+  } else if (ringed && !onBranchMainLine) {
+    // Inside its ring, the dot is half transparent with a 1 pt outline of its color, the size of a node of a thin line
+    CGColorRef color = node.primaryLine.color.CGColor;
+    CGFloat diameter = kSubNodeDiameter - kRingedSubNodeStrokeWidth;
+    CGRect rect = CGRectMake(x - diameter / 2, y - diameter / 2, diameter, diameter);
+    CGColorRef fillColor = CGColorCreateCopyWithAlpha(color, kRingedSubNodeFillAlpha);
+    CGContextSetFillColorWithColor(context, fillColor);
+    CGContextFillEllipseInRect(context, rect);
+    CGColorRelease(fillColor);
+    CGContextSetStrokeColorWithColor(context, color);
+    CGContextSetLineWidth(context, kRingedSubNodeStrokeWidth);
+    CGContextStrokeEllipseInRect(context, rect);
+    CGContextSetLineWidth(context, 1);  // Restore the width the other nodes are drawn with
   } else if (onBranchMainLine) {
     if (ringed) {
+      // The line is cut around a ringed node, so a disk as wide as the line keeps the dot on it
       CGContextSetFillColorWithColor(context, node.primaryLine.color.CGColor);
-    } else {
-      CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+      CGContextFillEllipseInRect(context, CGRectMake(x - kMainLineWidth / 2, y - kMainLineWidth / 2, kMainLineWidth, kMainLineWidth));
     }
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
     CGContextFillEllipseInRect(context, CGRectMake(x - kMainLineNodeSmallDiameter / 2, y - kMainLineNodeSmallDiameter / 2, kMainLineNodeSmallDiameter, kMainLineNodeSmallDiameter));
   } else {
     CGContextSetFillColorWithColor(context, node.primaryLine.color.CGColor);
@@ -735,13 +756,17 @@ static inline BOOL _HasBranches(GCHistoryCommit* commit) {
 
 // Marks a node with branches with a hairline ring of the color of its line around it if enabled, whether branch labels are shown or not and whatever
 // branches they hide, so it only says that branches point there (hovering the node shows their names)
-// The ring of a node on a thick line is larger, so it stands out from the line as much as on a thin one
-static inline CGFloat _BranchRingRadius(BOOL thick) {
-  return thick ? kThickBranchRingRadius : kBranchRingRadius;
+// The ring of a tip or a circle node of a thick line is larger, as the node is, and the ring of a plain dot of a thick line is smaller,
+// so each ring stands out from its node by about as much
+static CGFloat _BranchRingRadius(GINode* node, BOOL thin) {
+  if (!node.primaryLine.branchMainLine || (thin && (node.layer.index > 0))) {
+    return kBranchRingRadius;
+  }
+  return ((node.layer.index == 0) || _IsCircleNode(node)) ? kThickBranchRingRadius : kThickDotBranchRingRadius;
 }
 
-static void _DrawBranchRing(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thick) {
-  CGFloat radius = _BranchRingRadius(thick);
+static void _DrawBranchRing(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thin) {
+  CGFloat radius = _BranchRingRadius(node, thin);
   CGContextSetStrokeColorWithColor(context, node.primaryLine.color.CGColor);
   CGContextSetLineWidth(context, kBranchRingWidth);
   CGContextStrokeEllipseInRect(context, CGRectMake(x - radius, y - radius, 2 * radius, 2 * radius));
@@ -2042,7 +2067,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
                                  continue;
                                }
                                BOOL thin = tipsInPlace && (node.primaryLine.branch.tipNode.layer.index > 0);
-                               CGFloat radius = _BranchRingRadius(node.primaryLine.branchMainLine && !thin) - kBranchRingWidth / 2;
+                               CGFloat radius = _BranchRingRadius(node, thin) - kBranchRingWidth / 2;
                                CGPathAddEllipseInRect(clipPath, NULL, CGRectMake(CONVERT_X(node.x) - radius, y - radius, 2 * radius, 2 * radius));
                              }
                            }];
@@ -2078,6 +2103,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   CGContextSetLineWidth(context, 1);
   BOOL tipsInPlace = (_graph.options & kGIGraphOption_ShowSkippedTipsInPlace) != 0;
   BOOL branchRings = _branchRings;
+  BOOL dark = self.effectiveAppearance.matchesDarkAppearance;
   [layers enumerateObjectsAtIndexes:indexes
                             options:0
                          usingBlock:^(GILayer* layer, NSUInteger index, BOOL* stop) {
@@ -2088,7 +2114,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
                              if (layer.index == 0) {
                                _DrawTipNode(node, context, x, y);
                                if (branchRings && !node.dummy && _HasBranches(node.commit)) {  // A dummy tip has its commit further down, where it gets the ring
-                                 _DrawBranchRing(node, context, x, y, node.primaryLine.branchMainLine);
+                                 _DrawBranchRing(node, context, x, y, NO);
                                }
                                continue;
                              }
@@ -2111,9 +2137,9 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
                              // The branches shown where they originate instead of at the top are drawn thin
                              BOOL thin = tipsInPlace && (node.primaryLine.branch.tipNode.layer.index > 0);
                              BOOL ringed = branchRings && _HasBranches(node.commit);
-                             _DrawNode(node, context, x, y, thin, ringed);
+                             _DrawNode(node, context, x, y, thin, ringed, dark);
                              if (ringed) {
-                               _DrawBranchRing(node, context, x, y, node.primaryLine.branchMainLine && !thin);
+                               _DrawBranchRing(node, context, x, y, thin);
                              }
                            }
                          }];
