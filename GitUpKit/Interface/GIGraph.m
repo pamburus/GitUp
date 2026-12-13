@@ -210,6 +210,20 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
   return *canHoldBack;
 }
 
+// Returns YES if all the children of "commit" are placed in previous layers, except for the deferred ones (see -_generateGraph)
+static BOOL _IsWaitingOnlyForDeferred(GCHistoryCommit* commit, GILayer* layer, GINode* __unsafe_unretained* _mapping, BOOL* deferred) {
+  for (GCHistoryCommit* child in commit.children) {
+    if (deferred[child.autoIncrementID]) {
+      continue;
+    }
+    GINode* node = MAP_COMMIT_TO_NODE(child);
+    if (!node || (node.layer == layer)) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
 - (void)_generateGraph {
   NSTimeInterval staleTime = [NSDate timeIntervalSinceReferenceDate] - kGIGraphStaleBranchInterval;
   GCOrderedSet* tips = [[GCOrderedSet alloc] init];
@@ -438,8 +452,8 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
     started = calloc(_history.nextAutoIncrementID, sizeof(BOOL));
   }
 
-  // Adds a tip to a layer as the first node of the main line of a new branch
-  void (^addTip)(GCHistoryCommit*, GILayer*) = ^(GCHistoryCommit* commit, GILayer* layer) {
+  // Adds a tip to a layer at an index (appended if NSNotFound) as the first node of the main line of a new branch
+  void (^addTip)(GCHistoryCommit*, GILayer*, NSUInteger) = ^(GCHistoryCommit* commit, GILayer* layer, NSUInteger index) {
     // Create new branch
     GIBranch* branch = [[GIBranch alloc] init];
     [_branches addObject:branch];
@@ -476,12 +490,28 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
       ++_numberOfDummyNodes;
     }
     [_nodes addObject:node];
-    [layer addNode:node];
+    if (index == NSNotFound) {
+      [layer addNode:node];
+    } else {
+      [layer insertNode:node atIndex:index];
+    }
     [line addNode:node];
   };
 
-  // Starts the deferred branches leading to "commit" by adding their tips to the layer (in descending chronological order), unless already started
-  void (^startDeferredBranches)(GCHistoryCommit*, GILayer*) = ^(GCHistoryCommit* commit, GILayer* layer) {
+  // Deferred tips start one per layer so that their labels don't overlap: each one is queued with the commit its branch originates from (its "group"),
+  // once that commit only waits for them, so that the branches stay close to it, and starts to the right of the previous tip of the group and of the
+  // lines waiting for the commit, so that they form a staircase going down to the right with the labels over free space
+  NSMutableArray* pendingTips = deferred ? [[NSMutableArray alloc] init] : nil;  // Pairs of tip and group, in starting order
+  NSMapTable* tipAnchors = deferred ? [NSMapTable strongToStrongObjectsMapTable] : nil;  // Line after which to start the next tip of each group
+  void (^startPendingTip)(GILayer*, NSUInteger) = ^(GILayer* layer, NSUInteger index) {
+    NSArray* pair = pendingTips.firstObject;
+    [pendingTips removeObjectAtIndex:0];
+    addTip(pair[0], layer, index);
+    [tipAnchors setObject:[(GINode*)layer.nodes[index] primaryLine] forKey:pair[1]];
+  };
+
+  // Queues the tips of the deferred branches leading to "commit" (in descending chronological order) in "group", unless already started
+  void (^startDeferredBranches)(GCHistoryCommit*, id) = ^(GCHistoryCommit* commit, id group) {
     NSMutableArray* leaves = [NSMutableArray array];
     GC_POINTER_LIST_ALLOCATE(stack, 32);
     started[commit.autoIncrementID] = YES;
@@ -501,7 +531,7 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
     GC_POINTER_LIST_FREE(stack);
     [leaves sortUsingSelector:@selector(reverseTimeCompare:)];
     for (GCHistoryCommit* leaf in leaves) {
-      addTip(leaf, layer);
+      [pendingTips addObject:@[ leaf, group ]];
     }
   };
 
@@ -509,7 +539,7 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
   GILayer* layer = [[GILayer alloc] initWithIndex:self.layers.count];
   @autoreleasepool {
     for (GCHistoryCommit* commit in tipsArray) {
-      addTip(commit, layer);
+      addTip(commit, layer, NSNotFound);
     }
   }
   [_layers addObject:layer];
@@ -525,6 +555,7 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
       int canHoldBack = -1;  // Unknown until a merge commit needs to be held back in this layer
       int* canHoldBackPointer = &canHoldBack;
       __block NSUInteger previousIndex = 0;  // Index of the node of the previous layer being processed
+      __block BOOL placed = NO;  // Whether a commit was placed in this layer (only tracked when showing deferred tips)
       __block NSMutableSet* heldBackMerges = nil;  // Merge commits held back in this layer, so that all the lines reaching them agree as it depends on their position
 
       GINode* (^nodeBlock)(GILine*, GCHistoryCommit*, GCHistoryCommit*) = ^(GILine* line, GCHistoryCommit* commit, GCHistoryCommit* alternateCommit) {
@@ -555,6 +586,7 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
         if (ready) {
           node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:NO alternateCommit:nil];
           MAP_COMMIT_TO_NODE(commit) = node;  // Associate node with commit
+          placed = YES;
         } else {
           node = [[GINode alloc] initWithLayer:layer primaryLine:line commit:commit dummy:YES alternateCommit:alternateCommit];
           ++_numberOfDummyNodes;
@@ -563,11 +595,12 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
         [layer addNode:node];
         [line addNode:node];
 
-        // If the commit waits for deferred children, start their branches right next to it
-        if (!ready && deferred) {
+        // If the commit only waits for deferred children, queue their branches to start right next to it: waiting for its other children first keeps
+        // these branches short, close to the commit instead of along all the lines waiting for it
+        if (!ready && deferred && _IsWaitingOnlyForDeferred(commit, layer, _mapping, deferred)) {
           for (GCHistoryCommit* child in commit.children) {
             if (deferred[child.autoIncrementID] && !started[child.autoIncrementID]) {
-              startDeferredBranches(child, layer);
+              startDeferredBranches(child, commit);
             }
           }
         }
@@ -626,11 +659,31 @@ static BOOL _IsMergeHeldBack(GCHistoryCommit* commit, NSUInteger index, GILayer*
         ++previousIndex;
       }
 
-      // If new layer is empty, start the deferred branches which never led to a placed commit if any, otherwise we're done
-      if ((layer.nodes.count == 0) && deferred) {
-        for (GCHistoryCommit* leaf in _history.leafCommits) {
-          if (deferred[leaf.autoIncrementID] && !started[leaf.autoIncrementID]) {
-            startDeferredBranches(leaf, layer);
+      if (deferred) {
+        // If new layer is empty, queue the deferred branches which never led to a placed commit if any
+        if ((layer.nodes.count == 0) && (pendingTips.count == 0)) {
+          for (GCHistoryCommit* leaf in _history.leafCommits) {
+            if (deferred[leaf.autoIncrementID] && !started[leaf.autoIncrementID]) {
+              startDeferredBranches(leaf, [NSNull null]);
+            }
+          }
+        }
+        // Start the next deferred tip right after the rightmost node of the layer on the line of the previous tip of its group or waiting for its
+        // group commit, so that it crosses neither, or at the end of the layer if there is none and no commit was placed so the graph progresses
+        if (pendingTips.count) {
+          id group = pendingTips[0][1];
+          GILine* anchor = [tipAnchors objectForKey:group];
+          NSArray* nodes = layer.nodes;
+          NSUInteger index = NSNotFound;
+          for (NSUInteger i = nodes.count; i > 0; --i) {
+            GINode* node = nodes[i - 1];
+            if ((node.primaryLine == anchor) || (node.dummy && (node.commit == group))) {
+              index = i;
+              break;
+            }
+          }
+          if ((index != NSNotFound) || !placed) {
+            startPendingTip(layer, (index != NSNotFound) ? index : nodes.count);
           }
         }
       }

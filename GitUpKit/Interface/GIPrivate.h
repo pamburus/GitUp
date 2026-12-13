@@ -52,6 +52,7 @@ extern void GIComputeHighlightRanges(const char* deletedBytes, NSUInteger delete
 @property(nonatomic) CGFloat maxX;
 - (instancetype)initWithIndex:(NSUInteger)index;
 - (void)addNode:(GINode*)node;
+- (void)insertNode:(GINode*)node atIndex:(NSUInteger)index;
 - (void)addLine:(GILine*)line;
 @end
 

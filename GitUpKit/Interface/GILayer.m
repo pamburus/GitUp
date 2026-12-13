@@ -53,6 +53,10 @@
   CFArrayAppendValue(_nodes, (const void*)node);
 }
 
+- (void)insertNode:(GINode*)node atIndex:(NSUInteger)index {
+  CFArrayInsertValueAtIndex(_nodes, index, (const void*)node);
+}
+
 - (void)addLine:(GILine*)line {
   CFArrayAppendValue(_lines, (const void*)line);
 }

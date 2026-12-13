@@ -646,8 +646,9 @@ static GINode* _FirstRealNode(GILine* line) {
   return nil;
 }
 
-static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y) {
-  BOOL onBranchMainLine = node.primaryLine.branchMainLine;
+// Nodes of thin lines are drawn like the ones of the lines which are not the main line of their branch
+static void _DrawNode(GINode* node, CGContextRef context, CGFloat x, CGFloat y, BOOL thin) {
+  BOOL onBranchMainLine = node.primaryLine.branchMainLine && !thin;
   NSUInteger childrenCount = node.commit.children.count;
   NSUInteger parentCount = node.commit.parents.count;
   BOOL terminatesVirtualTip = node.primaryLine.virtual && (node == _FirstRealNode(node.primaryLine));
@@ -1137,6 +1138,9 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
       CGPathRelease(dashedPath);
       CGPathRelease(path);
     } else {
+      // The main lines of the branches shown where they originate instead of at the top are drawn like the lines which are not the main line of their branch
+      BOOL tipInPlace = (_graph.options & kGIGraphOption_ShowSkippedTipsInPlace) && (line.branch.tipNode.layer.index > 0);
+      CGFloat width = (line.branchMainLine && !tipInPlace) ? kMainLineWidth : kSubLineWidth;
       GINode* linkEnd = _thinSecondParentLinks ? _SecondParentLinkEnd(line) : nil;
       if (linkEnd) {
         // Only the part of the line from the merge commit to the second parent is thin
@@ -1146,7 +1150,6 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
         CGMutablePathRef thinPath = CGPathCreateMutable();
         CGFloat transitionY = CONVERT_Y(offset - linkEnd.layer.y);
         _SplitLinePath(path, transitionY, solidPath, thinPath);
-        CGFloat width = line.branchMainLine ? kMainLineWidth : kSubLineWidth;
         if (!CGPathIsEmpty(solidPath)) {
           _StrokeLinePath(line, context, solidPath, width, NO);
         }
@@ -1157,7 +1160,7 @@ static void _SplitLinePath(CGPathRef sourcePath, CGFloat transitionY, CGMutableP
         CGPathRelease(thinPath);
         CGPathRelease(path);
       } else {
-        _StrokeLinePath(line, context, NULL, line.branchMainLine ? kMainLineWidth : kSubLineWidth, NO);
+        _StrokeLinePath(line, context, NULL, width, NO);
       }
     }
   }
@@ -1485,7 +1488,7 @@ static CGSize _CompactBranchTitlesExtent(NSArray* branches, NSSet* hiddenBranchN
   for (GIBranch* branch in branches) {
     GINode* node = branch.tipNode;
     if (node.layer.index) {
-      continue;  // Tips shown in place have labels instead
+      continue;  // Tips shown in place have no title, only node labels when branch labels are shown
     }
     GIBranchTitleLayout* layout = _BranchTitleLayout(branch, node.primaryLine.color, hiddenBranchNames, YES, generation);
     CTFrameRef frame = layout.frame;
@@ -1971,6 +1974,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
 
   // Draw nodes
   CGContextSetLineWidth(context, 1);
+  BOOL tipsInPlace = (_graph.options & kGIGraphOption_ShowSkippedTipsInPlace) != 0;
   [layers enumerateObjectsAtIndexes:indexes
                             options:0
                          usingBlock:^(GILayer* layer, NSUInteger index, BOOL* stop) {
@@ -1998,7 +2002,8 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
                                continue;
                              }
 
-                             _DrawNode(node, context, x, y);
+                             // The branches shown where they originate instead of at the top are drawn thin
+                             _DrawNode(node, context, x, y, tipsInPlace && (node.primaryLine.branch.tipNode.layer.index > 0));
                            }
                          }];
 
@@ -2053,9 +2058,8 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
   }
 #endif
 
-  // Draw node labels, always for the tips shown in place as they have no titles
-  BOOL tipsInPlace = (_graph.options & kGIGraphOption_ShowSkippedTipsInPlace) != 0;
-  if (_showsTagLabels || _showsBranchLabels || tipsInPlace) {
+  // Draw node labels
+  if (_showsTagLabels || _showsBranchLabels) {
     CGContextSetLineWidth(context, 1);
     for (GINode* node in _graph.nodesWithReferences) {
       if (node == _selectedNode) {
@@ -2068,10 +2072,9 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
         CGContextSetRGBFillColor(context, 1.0, 0.0, 0.0, 0.666);
         CGContextFillRect(context, NODE_LABEL_BOUNDS(x, y));
 #endif
-        BOOL tipInPlace = tipsInPlace && (node.layer.index > 0) && (node.primaryLine.branch.tipNode == node);
         _DrawNodeLabels(context, x, y, node,
-                        (_showsTagLabels || tipInPlace) && (node.layer.index > 0) ? tagAttributes : nil,
-                        (_showsBranchLabels || tipInPlace) && (node.layer.index > 0) ? branchAttributes : nil,
+                        _showsTagLabels && (node.layer.index > 0) ? tagAttributes : nil,
+                        _showsBranchLabels && (node.layer.index > 0) ? branchAttributes : nil,
                         _hiddenBranchNames);
       }
     }
@@ -2114,7 +2117,7 @@ static void _DrawSelectedNode(CGContextRef context, CGFloat x, CGFloat y, GINode
     for (GIBranch* branch in _graph.branches.reverseObjectEnumerator) {
       GINode* node = branch.tipNode;
       if (node.layer.index) {
-        continue;  // Tips shown in place have labels instead
+        continue;  // Tips shown in place have no title, only node labels when branch labels are shown
       }
       CGFloat x = CONVERT_X(node.x);
       CGFloat y = CONVERT_Y(offset - node.layer.y);
