@@ -1143,6 +1143,90 @@ static CGFloat _CompactTipGap(GINode* node) {
   return count > 1 ? ceil(((count - 1) * 13.2 + 14.0) / (30.0 * M_SQRT1_2)) : 1.0;
 }
 
+// Returns the width of a string in the bold font of the titles from the advances of its characters, which is much faster than laying out the text
+// and close enough as kerning only makes text narrower (characters outside ASCII count as the widest character)
+static CGFloat _TitleTextWidth(NSString* string) {
+  static CGFloat advances[128];
+  static CGFloat maxAdvance = 0.0;
+  if (maxAdvance == 0.0) {
+    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, 13.0, CFSTR("en-US"));  // Same font as the titles in GIGraphView
+    UniChar characters[128];
+    CGGlyph glyphs[128];
+    for (NSUInteger i = 0; i < 128; ++i) {
+      characters[i] = (i < 32) ? ' ' : (UniChar)i;
+    }
+    CTFontGetGlyphsForCharacters(font, characters, glyphs, 128);
+    CGSize sizes[128];
+    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs, sizes, 128);
+    for (NSUInteger i = 0; i < 128; ++i) {
+      advances[i] = sizes[i].width;
+      maxAdvance = MAX(maxAdvance, sizes[i].width);
+    }
+    CFRelease(font);
+  }
+  CFStringInlineBuffer buffer;
+  CFIndex length = CFStringGetLength((CFStringRef)string);
+  CFStringInitInlineBuffer((CFStringRef)string, &buffer, CFRangeMake(0, length));
+  CGFloat width = 0.0;
+  for (CFIndex i = 0; i < length; ++i) {
+    UniChar character = CFStringGetCharacterFromInlineBuffer(&buffer, i);
+    width += (character < 128) ? advances[character] : maxAdvance;
+  }
+  return width;
+}
+
+// Returns how many columns right of the tip node of a branch the next tip must be for none of the lines of the compact title of the branch to reach over it:
+// as titles are drawn at 45 degrees with their lines stacked straight up, a line of the next title that is level with a line of this title starts
+// about 42 points (30 points of column spacing rotated twice) further along it per column, less the line height, so only wide titles are reached
+static NSInteger _CompactTitleWidthColumns(GINode* node) {
+  GIBranch* branch = node.primaryLine.branch;
+  if (branch.tipNode != node) {
+    return 0;
+  }
+  CGFloat width = 0.0;
+  for (GCHistoryLocalBranch* localBranch in branch.localBranches) {
+    NSString* upstreamName = localBranch.upstream.name;
+    width = MAX(width, _TitleTextWidth(localBranch.name) + (upstreamName ? _TitleTextWidth(@" → ") + _TitleTextWidth(upstreamName) : 0.0));
+  }
+  for (GCHistoryRemoteBranch* remoteBranch in branch.remoteBranches) {
+    width = MAX(width, _TitleTextWidth(remoteBranch.name));
+  }
+  for (GCHistoryTag* tag in branch.tags) {
+    width = MAX(width, _TitleTextWidth(tag.name) + _TitleTextWidth(@"[]"));
+  }
+  return (NSInteger)floor((width + 16.0) / (30.0 * M_SQRT2)) + 1;
+}
+
+// Returns the gap between each node of the first layer and the previous one with the compact layout: a title with several lines needs room for its lines
+// below the first line of the title to its left, but only if that title is wide enough to reach over it, which is checked for the previous titles too
+// as each node is at least one column right of the previous one (the gaps only depend on the order of the nodes, so all passes can use them)
+static CGFloat* _CreateCompactTipGaps(NSArray* nodes) {
+  NSUInteger count = nodes.count;
+  CGFloat* gaps = malloc(MAX(count, 1) * sizeof(CGFloat));
+  NSInteger* widths = malloc(MAX(count, 1) * sizeof(NSInteger));
+  for (NSUInteger k = 0; k < count; ++k) {
+    gaps[k] = 1.0;
+    widths[k] = -1;  // Not measured yet
+  }
+  for (NSUInteger k = 1; k < count; ++k) {
+    CGFloat gap = _CompactTipGap(nodes[k]);
+    if (gap <= 2.0) {  // Measuring the titles could only save one column at most
+      gaps[k] = gap;
+      continue;
+    }
+    CGFloat reach = 1.0;
+    for (NSUInteger j = k, distance = 0; (j > 0) && (distance < 16) && (reach < gap); --j, ++distance) {
+      if (widths[j - 1] < 0) {
+        widths[j - 1] = _CompactTitleWidthColumns(nodes[j - 1]);
+      }
+      reach = MAX(reach, (CGFloat)(widths[j - 1] - (NSInteger)distance));
+    }
+    gaps[k] = MIN(gap, reach);
+  }
+  free(widths);
+  return gaps;
+}
+
 - (void)_computeNodePositions {
   BOOL compact = (_options & kGIGraphOption_CompactLayout) != 0;
 
@@ -1171,13 +1255,14 @@ static CGFloat _CompactTipGap(GINode* node) {
   // Set each node position to the largest smallest position the next nodes on its line can have in their layers, so a line only steps left if it can stay there for a while,
   // or to an infinite position if the line has no commits in this layer or the next ones, so lines that only connect distant commits stay straight
   // This is done by going up the layers as going along the lines would be slow because their nodes are spread in memory
+  CGFloat* tipGaps = (compact && self.layers.count) ? _CreateCompactTipGaps([(GILayer*)self.layers[0] nodes]) : NULL;  // Gaps between the nodes of the first layer for the titles
   for (GILayer* layer in (compact ? self.layers.reverseObjectEnumerator : nil)) {
     CGFloat lastX = 0.0;
     NSUInteger index = 0;
     for (GINode* node in layer.nodes) {
       LineState* state = &states[(NSUInteger)node.primaryLine.x];
       if (index) {
-        lastX = _MinimumNodeX(compact, state->mainLine, lastX, (compact && !layer.index) ? _CompactTipGap(node) : 1.0);
+        lastX = _MinimumNodeX(compact, state->mainLine, lastX, (compact && !layer.index) ? tipGaps[index] : 1.0);
       }
       BOOL dummy = node.dummy;
       if (dummy && ((state->commitDistance == 0) || (state->commitDistance > kStepLookAhead))) {
@@ -1235,7 +1320,7 @@ static CGFloat _CompactTipGap(GINode* node) {
       }
       if (index) {
         LineState* state = &states[lineIndex];
-        CGFloat minX = _MinimumNodeX(compact, state->mainLine, lastX, (compact && !i) ? _CompactTipGap(node) : 1.0);
+        CGFloat minX = _MinimumNodeX(compact, state->mainLine, lastX, (compact && !i) ? tipGaps[index] : 1.0);
         CGFloat x = state->x;
         if (x <= minX) {
           x = minX;
@@ -1308,7 +1393,7 @@ static CGFloat _CompactTipGap(GINode* node) {
     for (NSUInteger i = layerCount; i > 0; --i) {
       NSUInteger first = offsets[i - 1];
       NSUInteger count = offsets[i] - first;
-      NSArray* tipNodes = (i == 1) ? [(GILayer*)layers[0] nodes] : nil;  // The first layer keeps the gaps for the titles
+      BOOL tipNodes = (i == 1);  // The first layer keeps the gaps for the titles
       float limit = FLT_MAX;
       for (NSUInteger k = count; k > 0; --k) {
         NSUInteger n = first + k - 1;
@@ -1323,7 +1408,7 @@ static CGFloat _CompactTipGap(GINode* node) {
           } else {
             raiseDistances[line] = 0;
           }
-          limit = x - (tipNodes ? (float)_CompactTipGap(tipNodes[k - 1]) : 1.0f);
+          limit = x - (tipNodes ? (float)tipGaps[k - 1] : 1.0f);
         } else {
           raiseDistances[line] = 0;
         }
@@ -1340,7 +1425,7 @@ static CGFloat _CompactTipGap(GINode* node) {
     for (NSUInteger i = 0; i < layerCount; ++i) {
       NSUInteger first = offsets[i];
       NSUInteger count = offsets[i + 1] - first;
-      NSArray* tipNodes = (i == 0) ? [(GILayer*)layers[0] nodes] : nil;
+      BOOL tipNodes = (i == 0);
       float limit = FLT_MAX;  // Going from right to left, the furthest the node can go to stay before the next node, which is already in place
       for (NSUInteger k = count; k > 0; --k) {
         NSUInteger n = first + k - 1;
@@ -1363,7 +1448,7 @@ static CGFloat _CompactTipGap(GINode* node) {
           }
         }
         if (k > 1) {
-          limit = x - (tipNodes ? (float)_CompactTipGap(tipNodes[k - 1]) : 1.0f);
+          limit = x - (tipNodes ? (float)tipGaps[k - 1] : 1.0f);
         }
         linePositions[line] = x;
         lineMoved[line] = nodeMoved;
@@ -1383,7 +1468,7 @@ static CGFloat _CompactTipGap(GINode* node) {
     for (NSUInteger i = MIN(MAX((lastChanged != NSNotFound) ? lastChanged : 0, lastTipLayer) + 2, layerCount); i > 0; --i) {
       NSUInteger first = offsets[i - 1];
       NSUInteger count = offsets[i] - first;
-      NSArray* tipNodes = (i == 1) ? [(GILayer*)layers[0] nodes] : nil;
+      BOOL tipNodes = (i == 1);
       float* belowPositions = NULL;  // Position of the line or parent of each node of the first layer in the layer below or -1 if none
       if (tipNodes) {
         belowPositions = malloc(MAX(count, 1) * sizeof(float));
@@ -1415,7 +1500,7 @@ static CGFloat _CompactTipGap(GINode* node) {
               changed[i - 1] = YES;
             }
           }
-          limit = x - (tipNodes ? (float)_CompactTipGap(tipNodes[k - 1]) : 1.0f);
+          limit = x - (tipNodes ? (float)tipGaps[k - 1] : 1.0f);
         }
         linePositions[line] = x;
       }
@@ -1428,7 +1513,7 @@ static CGFloat _CompactTipGap(GINode* node) {
         for (NSUInteger k = 1; k < count; ++k) {
           NSUInteger n = first + k;
           float below = belowPositions[k];
-          float x = MAX(MAX(positions[n], below), lastX + (float)_CompactTipGap(tipNodes[k]));
+          float x = MAX(MAX(positions[n], below), lastX + (float)tipGaps[k]);
           if (below >= 0.0f) {
             oldBends += (positions[n] != below);
             newBends += (x != below);
@@ -1472,6 +1557,7 @@ static CGFloat _CompactTipGap(GINode* node) {
   free(lineIndexes);
   free(positions);
   free(offsets);
+  free(tipGaps);
 
   for (GILine* line in _lines) {
     line.x = states[(NSUInteger)line.x].x;
