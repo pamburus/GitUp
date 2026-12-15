@@ -29,6 +29,7 @@
   NSMutableArray* _lines;
   NSMutableArray* _nodes;
   NSMutableArray* _nodesWithReferences;
+  NSArray* _branchOrder;
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options {
@@ -36,10 +37,15 @@
 }
 
 - (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options tipCommits:(NSArray<GCHistoryCommit*>*)tipCommits {
+  return [self initWithHistory:history options:options tipCommits:tipCommits branchOrder:nil];
+}
+
+- (instancetype)initWithHistory:(GCHistory*)history options:(GIGraphOptions)options tipCommits:(NSArray<GCHistoryCommit*>*)tipCommits branchOrder:(NSArray<NSArray<NSString*>*>*)branchOrder {
   if ((self = [super init])) {
     _history = history;
     _options = options;
     _tipCommits = [tipCommits copy];
+    _branchOrder = [branchOrder copy];
 
     _branches = [NSMutableArray array];
     _layers = [NSMutableArray array];
@@ -352,6 +358,184 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
   return commit;
 }
 
+// Returns YES if "child" goes before "other" among the children of their first parent in the forest of first parents: the one with the most commits
+// descending from it through first parents, which is where the other lines were forked from and merged into, then the oldest one
+static BOOL _IsLineageHeavier(GCHistoryCommit* __unsafe_unretained* commits, NSUInteger* sizes, NSUInteger child, NSUInteger other) {
+  if (sizes[child] != sizes[other]) {
+    return sizes[child] > sizes[other];
+  }
+  NSTimeInterval time = commits[child].timeIntervalSinceReferenceDate;
+  NSTimeInterval otherTime = commits[other].timeIntervalSinceReferenceDate;
+  if (time != otherTime) {
+    return time < otherTime;
+  }
+  return [commits[child].SHA1 compare:commits[other].SHA1] == NSOrderedAscending;
+}
+
+// Walks the forest of first parents depth-first, visiting the heaviest children first, and returns the position of every commit in post-order
+// i.e. above all the lines forking from below it: this keeps the tips of a line together and puts the lines with more history first, which
+// only changes when a line catches up with another one at the same fork
+- (NSUInteger*)_computeLineagePositions {
+  NSUInteger count = _history.nextAutoIncrementID;
+  GCHistoryCommit* __unsafe_unretained* commits = (GCHistoryCommit * __unsafe_unretained*)calloc(count, sizeof(GCHistoryCommit*));
+  NSUInteger* parents = malloc(count * sizeof(NSUInteger));
+  NSUInteger* offsets = calloc(count + 1, sizeof(NSUInteger));  // Children of each commit through first parents in "children" (the roots at the end)
+  NSUInteger* pending = calloc(count, sizeof(NSUInteger));
+  NSUInteger* sizes = calloc(count, sizeof(NSUInteger));
+  NSUInteger* positions = malloc(count * sizeof(NSUInteger));
+  NSUInteger commitCount = 0;
+  NSUInteger rootCount = 0;
+  for (GCHistoryCommit* commit in _history.allCommits) {
+    NSUInteger index = commit.autoIncrementID;
+    GCHistoryCommit* parent = commit.parents.firstObject;
+    commits[index] = commit;
+    parents[index] = parent ? parent.autoIncrementID : NSNotFound;
+    if (parent) {
+      pending[parent.autoIncrementID] += 1;
+    } else {
+      ++rootCount;
+    }
+    positions[index] = NSNotFound;
+    ++commitCount;
+  }
+
+  // Count the commits descending from each commit through first parents, from the leaves down
+  NSUInteger* queue = malloc(commitCount * sizeof(NSUInteger));
+  NSUInteger queued = 0;
+  for (NSUInteger i = 0; i < count; ++i) {
+    offsets[i] = pending[i];  // Number of children for now
+    if (commits[i] && (pending[i] == 0)) {
+      queue[queued++] = i;
+    }
+  }
+  for (NSUInteger i = 0; i < queued; ++i) {
+    NSUInteger index = queue[i];
+    sizes[index] += 1;
+    NSUInteger parent = parents[index];
+    if (parent != NSNotFound) {
+      sizes[parent] += sizes[index];
+      if (--pending[parent] == 0) {
+        queue[queued++] = parent;
+      }
+    }
+  }
+  XLOG_DEBUG_CHECK(queued == commitCount);
+
+  // List the children of each commit, heaviest first, and the roots, heaviest first too
+  NSUInteger total = 0;
+  for (NSUInteger i = 0; i < count; ++i) {
+    NSUInteger children = offsets[i];
+    offsets[i] = total;
+    total += children;
+  }
+  offsets[count] = total;
+  NSUInteger* children = malloc((total + rootCount) * sizeof(NSUInteger));
+  NSUInteger* filled = pending;  // All zero again
+  NSUInteger roots = total;
+  for (NSUInteger i = 0; i < count; ++i) {
+    if (!commits[i]) {
+      continue;
+    }
+    NSUInteger parent = parents[i];
+    NSUInteger* slot = (parent != NSNotFound) ? &children[offsets[parent] + filled[parent]++] : &children[roots++];
+    *slot = i;
+  }
+  for (NSUInteger i = 0; i <= count; ++i) {
+    NSUInteger start = i < count ? offsets[i] : total;
+    NSUInteger end = i < count ? offsets[i + 1] : total + rootCount;
+    for (NSUInteger j = start + 1; j < end; ++j) {  // Insertion sort as most commits have one child
+      NSUInteger child = children[j];
+      NSUInteger k = j;
+      while ((k > start) && _IsLineageHeavier(commits, sizes, child, children[k - 1])) {
+        children[k] = children[k - 1];
+        --k;
+      }
+      children[k] = child;
+    }
+  }
+
+  // Walk the forest depth-first in post-order
+  NSUInteger* stack = queue;  // Commits being walked, with the next child of each to walk in "next"
+  NSUInteger* next = malloc(count * sizeof(NSUInteger));
+  NSUInteger position = 0;
+  for (NSUInteger r = total; r < total + rootCount; ++r) {
+    NSUInteger depth = 0;
+    stack[depth++] = children[r];
+    next[children[r]] = offsets[children[r]];
+    while (depth) {
+      NSUInteger index = stack[depth - 1];
+      if (next[index] < offsets[index + 1]) {
+        NSUInteger child = children[next[index]];
+        next[index] += 1;
+        next[child] = offsets[child];
+        stack[depth++] = child;
+      } else {
+        positions[index] = position++;
+        --depth;
+      }
+    }
+  }
+  XLOG_DEBUG_CHECK(position == commitCount);
+
+  free(next);
+  free(children);
+  free(queue);
+  free(sizes);
+  free(pending);
+  free(offsets);
+  free(parents);
+  free(commits);
+  return positions;
+}
+
+// Orders tips by lineage position, then moves the tips with branches in "_branchOrder" among their own places so that they keep its order: tips
+// whose branches are in the same group, which were on the same commit, keep their lineage order, and the other tips stay where they are
+- (NSArray*)_orderTipsByLineage:(NSArray*)tips comparator:(NSComparator)comparator {
+  NSMutableArray* sortedTips = [[tips sortedArrayUsingComparator:comparator] mutableCopy];
+  if (_branchOrder.count == 0) {
+    return sortedTips;
+  }
+  NSMutableDictionary* groupIndexes = [[NSMutableDictionary alloc] init];
+  [_branchOrder enumerateObjectsUsingBlock:^(NSArray* group, NSUInteger index, BOOL* stop) {
+    if ([group isKindOfClass:[NSArray class]]) {
+      for (NSString* name in group) {
+        if (!groupIndexes[name]) {
+          groupIndexes[name] = @(index);
+        }
+      }
+    }
+  }];
+  NSMutableArray* slots = [[NSMutableArray alloc] init];  // Places in "sortedTips" of the tips with remembered branches, in lineage order
+  NSUInteger* tipIndexes = malloc(sortedTips.count * sizeof(NSUInteger));
+  for (NSUInteger i = 0; i < sortedTips.count; ++i) {
+    GCHistoryCommit* commit = sortedTips[i];
+    tipIndexes[i] = NSNotFound;
+    for (NSArray* branches in @[ commit.localBranches ?: @[], commit.remoteBranches ?: @[] ]) {
+      for (GCBranch* branch in branches) {
+        NSNumber* index = groupIndexes[branch.fullName];
+        if (index) {
+          tipIndexes[i] = MIN(tipIndexes[i], index.unsignedIntegerValue);
+        }
+      }
+    }
+    if (tipIndexes[i] != NSNotFound) {
+      [slots addObject:@(i)];
+    }
+  }
+  NSArray* ordered = [slots sortedArrayWithOptions:NSSortStable
+                                   usingComparator:^NSComparisonResult(NSNumber* slot1, NSNumber* slot2) {
+                                     NSUInteger index1 = tipIndexes[slot1.unsignedIntegerValue];
+                                     NSUInteger index2 = tipIndexes[slot2.unsignedIntegerValue];
+                                     return index1 < index2 ? NSOrderedAscending : (index1 > index2 ? NSOrderedDescending : NSOrderedSame);
+                                   }];
+  NSArray* originalTips = [sortedTips copy];
+  for (NSUInteger i = 0; i < slots.count; ++i) {
+    sortedTips[[slots[i] unsignedIntegerValue]] = originalTips[[ordered[i] unsignedIntegerValue]];
+  }
+  free(tipIndexes);
+  return sortedTips;
+}
+
 - (void)_generateGraph {
   NSTimeInterval staleTime = [NSDate timeIntervalSinceReferenceDate] - kGIGraphStaleBranchInterval;
   GCOrderedSet* tips = [[GCOrderedSet alloc] init];
@@ -565,8 +749,18 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
     return;
   }
 
-  // Re-sort all tips in descending chronological order (this ensures virtual tips will be on the rightside of the tips descending from the same commits)
-  if (_options & kGIGraphOption_ShowVirtualTips) {
+  // Order tips by lineage if needed, or re-sort all tips in descending chronological order (this ensures virtual tips will be on the rightside of the tips descending from the same commits)
+  NSUInteger* lineagePositions = NULL;
+  NSComparator lineageComparator = nil;
+  if (_options & kGIGraphOption_OrderTipsByLineage) {
+    lineagePositions = [self _computeLineagePositions];
+    lineageComparator = ^NSComparisonResult(GCHistoryCommit* commit1, GCHistoryCommit* commit2) {
+      NSUInteger position1 = lineagePositions[commit1.autoIncrementID];
+      NSUInteger position2 = lineagePositions[commit2.autoIncrementID];
+      return position1 < position2 ? NSOrderedAscending : (position1 > position2 ? NSOrderedDescending : NSOrderedSame);
+    };
+    tipsArray = [self _orderTipsByLineage:tipsArray comparator:lineageComparator];
+  } else if (_options & kGIGraphOption_ShowVirtualTips) {
     tipsArray = [tipsArray sortedArrayUsingSelector:@selector(reverseTimeCompare:)];
   }
 
@@ -730,7 +924,11 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
       }
     }
     GC_POINTER_LIST_FREE(stack);
-    [leaves sortUsingSelector:@selector(reverseTimeCompare:)];
+    if (lineageComparator) {
+      [leaves sortUsingComparator:lineageComparator];
+    } else {
+      [leaves sortUsingSelector:@selector(reverseTimeCompare:)];
+    }
     for (GCHistoryCommit* leaf in leaves) {
       [pendingTips addObject:@[ leaf, group ]];
     }
@@ -984,6 +1182,9 @@ static GCHistoryCommit* _FindEarlyStartCommit(GCHistoryCommit* child, NSUInteger
   }
   if (earlyStarts) {
     free(earlyStarts);
+  }
+  if (lineagePositions) {
+    free(lineagePositions);
   }
   GC_POINTER_LIST_FREE(newSkipList);
   GC_POINTER_LIST_FREE(skipList);

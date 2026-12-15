@@ -397,9 +397,9 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                     </constraints>
                                 </view>
                             </tabViewItem>
-                            <tabViewItem label="{500, 408}" identifier="advanced" id="Qdl-lQ-O4q">
+                            <tabViewItem label="{500, 432}" identifier="advanced" id="Qdl-lQ-O4q">
                                 <view key="view" translatesAutoresizingMaskIntoConstraints="NO" id="8CG-H0-Xhk">
-                                    <rect key="frame" x="0.0" y="0.0" width="503" height="405"/>
+                                    <rect key="frame" x="0.0" y="0.0" width="503" height="429"/>
                                     <subviews>
                                         <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="vpU-gW-P72">
                                             <rect key="frame" x="49" y="327" width="83" height="16"/>
@@ -634,6 +634,16 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                                 <binding destination="AR1-cq-KNa" name="value" keyPath="values.GIGraphViewUserDefaultKey_BranchRings" id="Mp3-Bd-Rng"/>
                                             </connections>
                                         </button>
+                                        <button translatesAutoresizingMaskIntoConstraints="NO" id="Mp4-Cb-Imp">
+                                            <rect key="frame" x="136" y="43" width="349" height="18"/>
+                                            <buttonCell key="cell" type="check" title="Keep branches in a stable order" bezelStyle="regularSquare" imagePosition="left" inset="2" id="Mp4-Cc-Imp">
+                                                <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                                                <font key="font" metaFont="system"/>
+                                            </buttonCell>
+                                            <connections>
+                                                <binding destination="AR1-cq-KNa" name="value" keyPath="values.GIMapViewControllerUserDefaultKey_StableBranchOrder" id="Mp4-Bd-Imp"/>
+                                            </connections>
+                                        </button>
 </subviews>
                                     <constraints>
                                         <constraint firstItem="PtA-hG-Qmn" firstAttribute="top" secondItem="7N4-S9-iWL" secondAttribute="bottom" constant="7" id="0jF-AZ-pFh"/>
@@ -667,7 +677,10 @@ You must close and reopen any opened repositories in GitUp after changing this s
                                         <constraint firstItem="w2N-io-xkS" firstAttribute="centerY" secondItem="ZYX-Yt-1fl" secondAttribute="centerY" id="e3m-cQ-mcf"/>
                                         <constraint firstItem="t3W-1A-hzN" firstAttribute="top" secondItem="Ud9-w0-9vK" secondAttribute="bottom" constant="14" id="eom-Ur-gav"/>
                                         <constraint firstItem="yk0-pw-L66" firstAttribute="trailing" secondItem="2WJ-iR-f3R" secondAttribute="trailing" id="iPA-Cz-wav"/>
-                                        <constraint firstItem="7N4-S9-iWL" firstAttribute="top" secondItem="Mp3-Cb-Rng" secondAttribute="bottom" constant="20" id="ibj-rr-mkx"/>
+                                        <constraint firstItem="7N4-S9-iWL" firstAttribute="top" secondItem="Mp4-Cb-Imp" secondAttribute="bottom" constant="20" id="ibj-rr-mkx"/>
+                                        <constraint firstItem="Mp4-Cb-Imp" firstAttribute="top" secondItem="Mp3-Cb-Rng" secondAttribute="bottom" constant="6" id="Mp4-C1-Imp"/>
+                                        <constraint firstItem="Mp4-Cb-Imp" firstAttribute="leading" secondItem="Mp3-Cb-Rng" secondAttribute="leading" id="Mp4-C2-Imp"/>
+                                        <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="Mp4-Cb-Imp" secondAttribute="trailing" constant="10" id="Mp4-C3-Imp"/>
                                         <constraint firstItem="Mp3-Cb-Rng" firstAttribute="top" secondItem="Mp2-Cb-Inp" secondAttribute="bottom" constant="6" id="Mp3-C1-Rng"/>
                                         <constraint firstItem="Mp3-Cb-Rng" firstAttribute="leading" secondItem="Mp2-Cb-Inp" secondAttribute="leading" id="Mp3-C2-Rng"/>
                                         <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="Mp3-Cb-Rng" secondAttribute="trailing" constant="10" id="Mp3-C3-Rng"/>

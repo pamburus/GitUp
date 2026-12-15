@@ -21,6 +21,7 @@
 @class GIMapViewController, GIGraph, GINode, GCHistory, GCHistoryCommit, GCCommit, GCBranch;
 
 extern NSString* const GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace;  // Shows hidden branches where they originate instead of leaving them out (kGIGraphOption_ShowSkippedTipsInPlace)
+extern NSString* const GIMapViewControllerUserDefaultKey_StableBranchOrder;  // Orders the branches from left to right by lineage instead of by date and remembers the order of the ones sharing a line (kGIGraphOption_OrderTipsByLineage)
 
 @protocol GIMapViewControllerDelegate <GCMergeConflictResolver>
 - (void)mapViewControllerDidReloadGraph:(GIMapViewController*)controller;

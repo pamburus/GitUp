@@ -36,6 +36,7 @@
 #define kPersistentViewStateKey_DisableCompactLayout kPersistentViewStateKeyNamespace @"DisableCompactLayout"
 
 #define kPersistentViewStateKey_BranchesOfInterest kPersistentViewStateKeyNamespace @"BranchesOfInterest"
+#define kPersistentViewStateKey_BranchOrder kPersistentViewStateKeyNamespace @"BranchOrder"
 
 #define kPersistentViewStateKey_HideTagLabels kPersistentViewStateKeyNamespace @"HideTagLabels"
 #define kPersistentViewStateKey_ShowBranchLabels kPersistentViewStateKeyNamespace @"ShowBranchLabels"
@@ -78,12 +79,14 @@
 }
 
 NSString* const GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace = @"GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace";
+NSString* const GIMapViewControllerUserDefaultKey_StableBranchOrder = @"GIMapViewControllerUserDefaultKey_StableBranchOrder";
 
-static void* _showHiddenTipsInPlaceContext = &_showHiddenTipsInPlaceContext;
+static void* _graphOptionsContext = &_graphOptionsContext;
 
 - (instancetype)initWithRepository:(GCLiveRepository*)repository {
   if ((self = [super initWithRepository:repository])) {
-    [[NSUserDefaults standardUserDefaults] addObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace options:0 context:_showHiddenTipsInPlaceContext];
+    [[NSUserDefaults standardUserDefaults] addObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace options:0 context:_graphOptionsContext];
+    [[NSUserDefaults standardUserDefaults] addObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_StableBranchOrder options:0 context:_graphOptionsContext];
     _showsVirtualTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_HideVirtualTips] boolValue];
     _hidesTagTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowTagTips] boolValue];
     _hidesRemoteBranchTips = ![[self.repository userInfoForKey:kPersistentViewStateKey_ShowRemoteBranchTips] boolValue];
@@ -96,11 +99,12 @@ static void* _showHiddenTipsInPlaceContext = &_showHiddenTipsInPlaceContext;
 }
 
 - (void)dealloc {
-  [[NSUserDefaults standardUserDefaults] removeObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace context:_showHiddenTipsInPlaceContext];
+  [[NSUserDefaults standardUserDefaults] removeObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_StableBranchOrder context:_graphOptionsContext];
+  [[NSUserDefaults standardUserDefaults] removeObserver:self forKeyPath:GIMapViewControllerUserDefaultKey_ShowHiddenTipsInPlace context:_graphOptionsContext];
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
-  if (context == _showHiddenTipsInPlaceContext) {
+  if (context == _graphOptionsContext) {
     if (self.viewVisible) {
       [self _reloadMap:YES keepingVisibleCommit:YES];
     } else {
@@ -250,6 +254,30 @@ static void* _showHiddenTipsInPlaceContext = &_showHiddenTipsInPlaceContext;
 }
 
 // If "keepVisibleCommit" is YES, a commit visible before reloading stays at the same place in the visible area as far as possible
+// Remembers the order of the branches at the top of the map so that they keep it (see kGIGraphOption_OrderTipsByLineage), grouping the ones on the
+// same commit as their order is only decided once they split: branches that are no longer there, like the ones deselected in the branch filter or
+// shown where they originate, are forgotten and placed afresh next time
+- (void)_saveBranchOrder:(NSArray*)oldOrder {
+  NSMutableArray* order = [[NSMutableArray alloc] init];
+  for (GINode* node in [(GILayer*)_graphView.graph.layers.firstObject nodes]) {
+    GCHistoryCommit* commit = node.commit;
+    NSMutableArray* group = [[NSMutableArray alloc] init];
+    for (GCBranch* branch in commit.localBranches) {
+      [group addObject:branch.fullName];
+    }
+    for (GCBranch* branch in commit.remoteBranches) {
+      [group addObject:branch.fullName];
+    }
+    if (group.count) {
+      [group sortUsingSelector:@selector(compare:)];
+      [order addObject:group];
+    }
+  }
+  if (![order isEqualToArray:oldOrder ?: @[]]) {
+    [self.repository setUserInfo:order forKey:kPersistentViewStateKey_BranchOrder];
+  }
+}
+
 - (void)_reloadMap:(BOOL)force keepingVisibleCommit:(BOOL)keepVisibleCommit {
   NSPoint anchorOffset = NSZeroPoint;
   GCHistoryCommit* anchorCommit = keepVisibleCommit ? [_graphView visibleAnchorCommitWithOffset:&anchorOffset] : nil;
@@ -279,18 +307,29 @@ static void* _showHiddenTipsInPlaceContext = &_showHiddenTipsInPlaceContext;
   if (hiddenTipsInPlace) {
     options |= kGIGraphOption_ShowSkippedTipsInPlace;  // Hidden branches are then shown, just not at the top
   }
+  NSArray* branchOrder = nil;
+  if ([[NSUserDefaults standardUserDefaults] boolForKey:GIMapViewControllerUserDefaultKey_StableBranchOrder]) {
+    options |= kGIGraphOption_OrderTipsByLineage;
+    branchOrder = [self.repository userInfoForKey:kPersistentViewStateKey_BranchOrder];
+    if (![branchOrder isKindOfClass:[NSArray class]]) {
+      branchOrder = nil;
+    }
+  }
   CFAbsoluteTime time = CFAbsoluteTimeGetCurrent();
   if (_previewHistory) {
     if (force || (_graphView.graph.history != _previewHistory)) {
       NSArray* tipCommits = [self _tipCommitsOfInterestInHistory:_previewHistory];
       _graphView.hiddenBranchNames = (tipCommits && !hiddenTipsInPlace) ? [self _hiddenBranchNamesInHistory:_previewHistory] : nil;
-      _graphView.graph = [[GIGraph alloc] initWithHistory:_previewHistory options:options tipCommits:tipCommits];
+      _graphView.graph = [[GIGraph alloc] initWithHistory:_previewHistory options:options tipCommits:tipCommits branchOrder:branchOrder];
       [_delegate mapViewControllerDidReloadGraph:self];
     }
   } else {
     NSArray* tipCommits = [self _tipCommitsOfInterestInHistory:self.repository.history];
     _graphView.hiddenBranchNames = (tipCommits && !hiddenTipsInPlace) ? [self _hiddenBranchNamesInHistory:self.repository.history] : nil;
-    _graphView.graph = [[GIGraph alloc] initWithHistory:self.repository.history options:options tipCommits:tipCommits];
+    _graphView.graph = [[GIGraph alloc] initWithHistory:self.repository.history options:options tipCommits:tipCommits branchOrder:branchOrder];
+    if (options & kGIGraphOption_OrderTipsByLineage) {
+      [self _saveBranchOrder:branchOrder];
+    }
     [_delegate mapViewControllerDidReloadGraph:self];
   }
   XLOG_VERBOSE(@"Graph regenerated for \"%@\" in %.3f seconds", self.repository.repositoryPath, CFAbsoluteTimeGetCurrent() - time);
